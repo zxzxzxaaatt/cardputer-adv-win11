@@ -99,7 +99,9 @@ lv_display_t *bsp_display_init(void) {
     cbs.on_color_trans_done = on_color_trans_done;
     ESP_ERROR_CHECK(esp_lcd_panel_io_register_event_callbacks(io, &cbs, s_disp));
 
-    esp_timer_create_args_t ta = {.callback = tick_cb, .name = "lv_tick"};
+    esp_timer_create_args_t ta = {};
+    ta.callback = tick_cb;
+    ta.name = "lv_tick";
     esp_timer_handle_t tt = nullptr;
     ESP_ERROR_CHECK(esp_timer_create(&ta, &tt));
     ESP_ERROR_CHECK(esp_timer_start_periodic(tt, 5000));
