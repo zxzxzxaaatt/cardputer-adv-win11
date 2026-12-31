@@ -1,0 +1,111 @@
+name: Build Win11 desktop (Cardputer ADV)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-win11.yml'
+      - 'main/**'
+      - 'partitions/**'
+      - 'sdkconfig.defaults'
+      - 'CMakeLists.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: win11-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        shell: bash
+        run: |
+          set -eo pipefail
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32s3
+          idf.py build 2>&1 | tee build.log
+
+      - name: Merge flash image (bootloader+partition+app)
+        shell: bash
+        run: |
+          set -eo pipefail
+          . "$IDF_PATH/export.sh"
+          idf.py merge-bin -o win11-flash.bin
+          cp build/cardputer_win11.bin win11-app.bin
+
+      - name: Size / RAM report
+        shell: bash
+        run: |
+          set -eo pipefail
+          . "$IDF_PATH/export.sh"
+          idf.py size | tee size.txt
+          echo "=== files ==="
+          ls -l win11-flash.bin win11-app.bin build/cardputer_win11.bin
+          echo "=== sha256 ==="
+          sha256sum win11-flash.bin win11-app.bin | tee SHA256SUMS.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: win11-m0
+          name: Win11 desktop M0 (boot anim + shell + terminal)
+          body: |
+            Cardputer ADV Windows-11-style desktop, milestone M0.
+
+            **Flash:**
+            - `win11-flash.bin` full image, burn at **0x0** (M5Burner / esptool).
+            - `win11-app.bin` app only, burn at **0x20000** (ota_0).
+
+            **Implemented in M0:**
+            - ASUS wordmark -> Windows logo -> Welcome boot animation.
+            - Blue wave wallpaper, acrylic taskbar, Start menu, Run dialog.
+            - Terminal (help/clear/echo/date/mem/ver), Files & Settings placeholders.
+            - Opt tap=Start; Opt+R=Run; Ctrl+1/2/3 switch apps; Alt+Tab;
+              Ctrl+Down minimize; Ctrl+Q close; GO/G0=home.
+            - UTC+8 timezone (SNTP/WiFi and Chinese subset font in M1).
+
+            Static Flash/RAM sizes are in the Actions size report and size.txt.
+            Runtime free heap is printed by the `mem` terminal command.
+          files: |
+            win11-flash.bin
+            win11-app.bin
+            SHA256SUMS.txt
+            size.txt
+          overwrite_files: true
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win11-desktop-build
+          path: |
+            win11-flash.bin
+            win11-app.bin
+            SHA256SUMS.txt
+            size.txt
+            build.log
+          if-no-files-found: warn
+
+      - name: Report failure as issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs=require('fs');
+            let log='no build.log';
+            try{log=fs.readFileSync('build.log','utf8');}catch(e){}
+            const tail=log.split('\n').slice(-250).join('\n');
+            await github.rest.issues.create({owner:context.repo.owner,repo:context.repo.repo,
+              title:'CI failed: win11-m0 '+context.sha.slice(0,7),
+              body:'```\n'+tail.slice(-55000)+'\n```'});

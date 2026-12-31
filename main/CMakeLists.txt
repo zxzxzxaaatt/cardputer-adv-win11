@@ -1,0 +1,20 @@
+idf_component_register(
+    SRCS
+        "app_main.cc"
+        "ui/ui_shell.cc"
+        "bsp/bsp_display.cc"
+        "bsp/bsp_keyboard.cc"
+        "bsp/i2c_device.cc"
+        "bsp/tca8418_keyboard.cc"
+    INCLUDE_DIRS
+        "."
+        "bsp"
+        "ui"
+    REQUIRES
+        esp_lcd
+        esp_driver_spi
+        esp_driver_i2c
+        esp_driver_gpio
+        esp_timer
+        nvs_flash
+)
