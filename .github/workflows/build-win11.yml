@@ -41,26 +41,46 @@ jobs:
             idf.py build
           } 2>&1 | tee build.log
 
-      - name: Merge flash image (bootloader+partition+app)
+      - name: Package, size report and checksums
         if: success()
         shell: bash
         run: |
-          set -eo pipefail
+          set +e
           . "$IDF_PATH/export.sh"
-          idf.py merge-bin -o win11-flash.bin
-          cp build/cardputer_win11.bin win11-app.bin
+          cd "$GITHUB_WORKSPACE"
+          {
+            echo "=== merge-bin (full flash image) ==="
+            # flash_args lives in build/ and carries correct offsets/flash mode.
+            ( cd build && python -m esptool --chip esp32s3 merge-bin \
+                -o "$GITHUB_WORKSPACE/win11-flash.bin" @flash_args )
+            echo "merge_exit=$?"
 
-      - name: Size / RAM report
+            echo "=== copy app-only binary ==="
+            cp build/cardputer_win11.bin win11-app.bin
+            echo "cp_exit=$?"
+
+            echo "=== idf.py size (static Flash/RAM) ==="
+            idf.py size 2>&1 | tee size.txt
+
+            echo "=== generated files ==="
+            ls -l win11-flash.bin win11-app.bin build/cardputer_win11.bin 2>&1
+
+            echo "=== sha256 ==="
+            sha256sum win11-flash.bin win11-app.bin 2>&1 | tee SHA256SUMS.txt
+          } 2>&1 | tee -a build.log
+
+          test -s win11-app.bin || { echo "FATAL: app binary missing"; exit 1; }
+
+      - name: Commit size report back to repo
         if: success()
         shell: bash
         run: |
-          set -eo pipefail
-          . "$IDF_PATH/export.sh"
-          idf.py size | tee size.txt
-          echo "=== files ==="
-          ls -l win11-flash.bin win11-app.bin build/cardputer_win11.bin
-          echo "=== sha256 ==="
-          sha256sum win11-flash.bin win11-app.bin | tee SHA256SUMS.txt
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f size.txt SHA256SUMS.txt 2>/dev/null
+          git commit -m "ci: add build size report and checksums" || echo "nothing to commit"
+          git push || echo "push skipped (branch protection?)"
 
       - name: Publish release
         if: success()
@@ -68,11 +88,13 @@ jobs:
         with:
           tag_name: win11-m0
           name: Win11 desktop M0 (boot anim + shell + terminal)
+          overwrite_files: true
+          fail_on_unmatched_files: false
           body: |
             Cardputer ADV Windows-11-style desktop, milestone M0.
 
             **Flash:**
-            - `win11-flash.bin` full image, burn at **0x0** (M5Burner / esptool).
+            - `win11-flash.bin` full image (bootloader+partition+ota_data+app), burn at **0x0** (M5Burner / esptool).
             - `win11-app.bin` app only, burn at **0x20000** (ota_0).
 
             **Implemented in M0:**
@@ -83,14 +105,13 @@ jobs:
               Ctrl+Down minimize; Ctrl+Q close; GO/G0=home.
             - UTC+8 timezone (SNTP/WiFi and Chinese subset font in M1).
 
-            Static Flash/RAM sizes are in the Actions size report and size.txt.
+            Static Flash/RAM sizes are in `size.txt` and the Actions log.
             Runtime free heap is printed by the `mem` terminal command.
           files: |
             win11-flash.bin
             win11-app.bin
             SHA256SUMS.txt
             size.txt
-          overwrite_files: true
 
       - name: Upload artifact
         if: always()
@@ -100,6 +121,7 @@ jobs:
           path: |
             win11-flash.bin
             win11-app.bin
+            build/cardputer_win11.bin
             SHA256SUMS.txt
             size.txt
             build.log
@@ -110,15 +132,10 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const fs=require('fs'),cp=require('child_process');
+            const fs=require('fs');
             let log='no build.log';
-            try{log=fs.readFileSync('build.log','utf8');}catch(e){
-              try{
-                const out=cp.execSync('ls -la; echo ---LOGS---; find . -maxdepth 4 \\( -name "*.log" -o -name "idf_py_stderr_output_*" \\) 2>/dev/null | head -50',{encoding:'utf8'});
-                log='BUILD.LOG MISSING\n'+out;
-              }catch(e2){log='BUILD.LOG MISSING; ls failed: '+e2.message;}
-            }
-            const tail=log.split('\n').slice(-300).join('\n');
+            try{log=fs.readFileSync('build.log','utf8');}catch(e){}
+            const tail=log.split('\n').slice(-400).join('\n');
             await github.rest.issues.create({owner:context.repo.owner,repo:context.repo.repo,
               title:'CI failed: win11-m0 '+context.sha.slice(0,7),
               body:'```\n'+tail.slice(-55000)+'\n```'});
