@@ -50,7 +50,6 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           {
             echo "=== merge-bin (full flash image) ==="
-            # flash_args lives in build/ and carries correct offsets/flash mode.
             ( cd build && python -m esptool --chip esp32s3 merge-bin \
                 -o "$GITHUB_WORKSPACE/win11-flash.bin" @flash_args )
             echo "merge_exit=$?"
@@ -71,17 +70,6 @@ jobs:
 
           test -s win11-app.bin || { echo "FATAL: app binary missing"; exit 1; }
 
-      - name: Commit size report back to repo
-        if: success()
-        shell: bash
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f size.txt SHA256SUMS.txt 2>/dev/null
-          git commit -m "ci: add build size report and checksums" || echo "nothing to commit"
-          git push || echo "push skipped (branch protection?)"
-
       - name: Publish release
         if: success()
         uses: softprops/action-gh-release@v2
@@ -89,6 +77,7 @@ jobs:
           tag_name: win11-m0
           name: Win11 desktop M0 (boot anim + shell + terminal)
           overwrite_files: true
+          make_latest: true
           fail_on_unmatched_files: false
           body: |
             Cardputer ADV Windows-11-style desktop, milestone M0.
