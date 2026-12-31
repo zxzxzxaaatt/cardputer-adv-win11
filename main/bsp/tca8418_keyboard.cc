@@ -43,8 +43,9 @@ struct KeyValue {
     uint8_t shifted_code;
 };
 
+// Punctuation that is easy to mangle in transport is written as hex escapes.
 static const KeyValue KEY_MAP[4][14] = {
-    {{"`, KC_GRAVE, "~", KC_GRAVE},
+    {{"\x60", KC_GRAVE, "\x7e", KC_GRAVE},
      {"1", KC_1, "!", KC_1}, {"2", KC_2, "@", KC_2}, {"3", KC_3, "#", KC_3},
      {"4", KC_4, "$", KC_4}, {"5", KC_5, "%", KC_5}, {"6", KC_6, "^", KC_6},
      {"7", KC_7, "&", KC_7}, {"8", KC_8, "*", KC_8}, {"9", KC_9, "(", KC_9},
@@ -61,8 +62,8 @@ static const KeyValue KEY_MAP[4][14] = {
      {"a", KC_A, "A", KC_A}, {"s", KC_S, "S", KC_S}, {"d", KC_D, "D", KC_D},
      {"f", KC_F, "F", KC_F}, {"g", KC_G, "G", KC_G}, {"h", KC_H, "H", KC_H},
      {"j", KC_J, "J", KC_J}, {"k", KC_K, "K", KC_K}, {"l", KC_L, "L", KC_L},
-     {";`, KC_SEMICOLON, ":", KC_SEMICOLON},
-     {"'", KC_APOSTROPHE, "\"", KC_APOSTROPHE},
+     {"\x3b", KC_SEMICOLON, "\x3a", KC_SEMICOLON},
+     {"\x27", KC_APOSTROPHE, "\x22", KC_APOSTROPHE},
      {"", KC_ENTER, "", KC_ENTER}},
     {{"", KC_LCTRL, "", KC_LCTRL},
      {"", KC_LOPT, "", KC_LOPT}, {"", KC_LALT, "", KC_LALT},
