@@ -207,7 +207,7 @@ static void run_exec() {
     else { open_app(APP_TERM); term_push("Run: " + c); term_push("'" + c + "' is not recognized."); }
 }
 
-static void go_home() {
+static void go_home_impl() {
     hide_ov();
     for (int i = 0; i < APP_COUNT; ++i) lv_obj_add_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
     s_active = -1; indicators();
@@ -273,7 +273,7 @@ static void key_timer(lv_timer_t *t) {
     (void)t; if (!s_keyq) return;
     KeyMsg m;
     while (xQueueReceive(s_keyq, &m, 0) == pdTRUE)
-        m.type == MSG_GO ? go_home() : handle(m);
+        m.type == MSG_GO ? go_home_impl() : handle(m);
 }
 
 static void clock_timer(lv_timer_t *t) {
@@ -312,7 +312,7 @@ static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg
 }
 
 static void taskbar() {
-    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, LV_OPA_230, 0);
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 230, 0);
     lv_obj_t *w = box(lv_scr_act(), 3, H - TASKBAR_H + 2, 14, 14, C_TASKBAR, LV_OPA_TRANSP, 2);
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
         box(w, c * 6, r * 6, 5, 5, C_TEXT, LV_OPA_COVER, 0);
@@ -328,7 +328,7 @@ static void taskbar() {
 }
 
 static void start_menu() {
-    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 98, 152, 96, C_ACRYLIC, LV_OPA_245, 6);
+    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 98, 152, 96, C_ACRYLIC, 245, 6);
     lv_obj_set_style_border_color(s_start, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_border_width(s_start, 1, 0);
     lbl(s_start, 10, 8, 130, 14, "Search", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
@@ -341,7 +341,7 @@ static void start_menu() {
 }
 
 static void run_dlg() {
-    s_run = box(lv_scr_act(), 22, H - TASKBAR_H - 30, 196, 24, 0x1F1F1F, LV_OPA_250, 5);
+    s_run = box(lv_scr_act(), 22, H - TASKBAR_H - 30, 196, 24, 0x1F1F1F, 250, 5);
     lv_obj_set_style_border_color(s_run, lv_color_hex(C_ACCENT), 0);
     lv_obj_set_style_border_width(s_run, 1, 0);
     lbl(s_run, 6, 3, 40, 18, "Run", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
@@ -352,7 +352,7 @@ static void boot() {
     s_boot = box(lv_scr_act(), 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
     s_boot_asus = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
     lbl(s_boot_asus, 0, H / 2 - 16, W, 24, "ASUS", C_TEXT, &lv_font_montserrat_16, LV_TEXT_ALIGN_CENTER);
-    box(s_boot_asus, W / 2 - 22, H / 2 + 8, 44, 2, C_TEXT, LV_OPA_180, 1);
+    box(s_boot_asus, W / 2 - 22, H / 2 + 8, 44, 2, C_TEXT, 180, 1);
     s_boot_win = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN);
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
@@ -369,9 +369,9 @@ static void desktop() {
     lv_obj_t *d = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, 0x0A2A6B, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_grad_color(d, lv_color_hex(0x4AA3FF), 0);
     lv_obj_set_style_bg_grad_dir(d, LV_GRAD_DIR_VER, 0);
-    box(d, -40, 18, 130, 130, 0x1E6FD9, LV_OPA_60, LV_RADIUS_CIRCLE);
-    box(d, 70, -30, 150, 150, 0x6FB7FF, LV_OPA_35, LV_RADIUS_CIRCLE);
-    box(d, 120, 40, 120, 120, 0x9ED0FF, LV_OPA_25, LV_RADIUS_CIRCLE);
+    box(d, -40, 18, 130, 130, 0x1E6FD9, 60, LV_RADIUS_CIRCLE);
+    box(d, 70, -30, 150, 150, 0x6FB7FF, 35, LV_RADIUS_CIRCLE);
+    box(d, 120, 40, 120, 120, 0x9ED0FF, 25, LV_RADIUS_CIRCLE);
 }
 
 static void build() {
