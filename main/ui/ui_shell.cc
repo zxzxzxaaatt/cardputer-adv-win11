@@ -1,0 +1,411 @@
+#include "ui_shell.h"
+
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "lvgl.h"
+
+namespace win11 {
+
+static const char *TAG = "win11_ui";
+
+static constexpr uint32_t C_WALL_TOP = 0x0A2A6B;
+static constexpr uint32_t C_WALL_BOT = 0x4AA3FF;
+static constexpr uint32_t C_TASKBAR = 0x141414;
+static constexpr uint32_t C_ACRYLIC = 0x202020;
+static constexpr uint32_t C_BORDER = 0x3A3A3A;
+static constexpr uint32_t C_TEXT = 0xFFFFFF;
+static constexpr uint32_t C_TEXT_DIM = 0xB8B8B8;
+static constexpr uint32_t C_ACCENT = 0x2D7DD2;
+static constexpr uint32_t C_TERM_BG = 0x0C0C0C;
+static constexpr uint32_t C_TERM_FG = 0xCCCCCC;
+static constexpr uint32_t C_WIN_BG = 0xF3F3F3;
+static constexpr uint32_t C_TITLE_BG = 0xFFFFFF;
+
+static constexpr int W = 240, H = 135, TASKBAR_H = 18, TITLE_H = 15;
+static constexpr int APP_COUNT = 3, MAX_TERM_LINES = 6;
+
+enum AppId { APP_TERM = 0, APP_FILES = 1, APP_SETTINGS = 2 };
+enum MsgType { MSG_KEY = 0, MSG_GO = 1 };
+
+struct KeyMsg {
+    int type;
+    uint8_t code;
+    bool pressed;
+    bool is_modifier;
+    char ch;
+};
+
+struct AppWin {
+    lv_obj_t *root = nullptr;
+    lv_obj_t *body = nullptr;
+    lv_obj_t *indicator = nullptr;
+    bool open = false;
+};
+
+static QueueHandle_t s_keyq = nullptr;
+static lv_obj_t *s_clock = nullptr;
+static lv_obj_t *s_start = nullptr;
+static lv_obj_t *s_run = nullptr;
+static lv_obj_t *s_run_text = nullptr;
+static lv_obj_t *s_boot = nullptr;
+static lv_obj_t *s_boot_asus = nullptr;
+static lv_obj_t *s_boot_win = nullptr;
+static lv_obj_t *s_boot_welcome = nullptr;
+
+static AppWin s_app[APP_COUNT];
+static int s_active = -1;
+static bool s_start_open = false, s_run_open = false, s_boot_done = false;
+static bool s_ctrl = false, s_alt = false, s_opt = false, s_opt_combo = false;
+static TickType_t s_opt_down_tick = 0;
+static std::vector<std::string> s_term_lines;
+static std::string s_term_input, s_run_input;
+
+static lv_obj_t *box(lv_obj_t *p, int x, int y, int w, int h, uint32_t c,
+                    lv_opa_t opa, int r) {
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(c), 0);
+    lv_obj_set_style_bg_opa(o, opa, 0);
+    if (r > 0) lv_obj_set_style_radius(o, r, 0);
+    return o;
+}
+
+static lv_obj_t *lbl(lv_obj_t *p, int x, int y, int w, int h, const char *t,
+                     uint32_t c, const lv_font_t *f, lv_text_align_t a) {
+    lv_obj_t *l = lv_label_create(p);
+    lv_obj_set_pos(l, x, y);
+    if (w > 0) lv_obj_set_width(l, w);
+    if (h > 0) lv_obj_set_height(l, h);
+    lv_label_set_text(l, t);
+    lv_obj_set_style_text_color(l, lv_color_hex(c), 0);
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_align(l, a, 0);
+    return l;
+}
+
+static void term_render() {
+    if (!s_app[APP_TERM].body) return;
+    std::string out;
+    for (const auto &ln : s_term_lines) { out += ln; out += "\n"; }
+    out += "> ";
+    out += s_term_input;
+    lv_label_set_text(s_app[APP_TERM].body, out.c_str());
+}
+
+static void term_push(const std::string &s) {
+    s_term_lines.push_back(s);
+    while ((int)s_term_lines.size() > MAX_TERM_LINES) s_term_lines.erase(s_term_lines.begin());
+    term_render();
+}
+
+static std::string trim(const std::string &s) {
+    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+static void term_exec() {
+    std::string cmd = trim(s_term_input);
+    term_push("> " + s_term_input);
+    s_term_input.clear();
+    if (cmd.empty()) { term_render(); return; }
+    if (cmd == "help") term_push("commands: help clear echo date mem ver");
+    else if (cmd == "clear" || cmd == "cls") s_term_lines.clear();
+    else if (cmd.rfind("echo ", 0) == 0) term_push(cmd.substr(5));
+    else if (cmd == "date" || cmd == "time") {
+        time_t now = time(nullptr); struct tm tm; localtime_r(&now, &tm);
+        char b[40]; strftime(b, sizeof(b), "%Y-%m-%d %H:%M:%S UTC+8", &tm);
+        term_push(b);
+    } else if (cmd == "mem") {
+        char b[96];
+        snprintf(b, sizeof(b), "free=%u min=%u bytes",
+                 (unsigned)esp_get_free_heap_size(),
+                 (unsigned)esp_get_minimum_free_heap_size());
+        term_push(b);
+    } else if (cmd == "ver") term_push("Cardputer Win11 desktop M0 (ESP32-S3)");
+    else term_push("'" + cmd + "' is not recognized as a command.");
+    term_render();
+}
+
+static void indicators() {
+    for (int i = 0; i < APP_COUNT; ++i) {
+        if (!s_app[i].indicator) continue;
+        if (s_active == i) {
+            lv_obj_set_style_bg_color(s_app[i].indicator, lv_color_hex(C_ACCENT), 0);
+            lv_obj_clear_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
+        } else if (s_app[i].open) {
+            lv_obj_set_style_bg_color(s_app[i].indicator, lv_color_hex(C_TEXT_DIM), 0);
+            lv_obj_clear_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
+        } else lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void hide_ov() {
+    s_start_open = s_run_open = false;
+    if (s_start) lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN);
+    if (s_run) lv_obj_add_flag(s_run, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void open_app(int id) {
+    if (id < 0 || id >= APP_COUNT) return;
+    hide_ov();
+    s_app[id].open = true; s_active = id;
+    for (int i = 0; i < APP_COUNT; ++i)
+        if (i == id) lv_obj_clear_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
+    indicators();
+    if (id == APP_TERM) term_render();
+}
+
+static void minimize() {
+    if (s_active < 0) return;
+    lv_obj_add_flag(s_app[s_active].root, LV_OBJ_FLAG_HIDDEN);
+    s_active = -1; indicators();
+}
+
+static void close_win() {
+    if (s_active < 0) return;
+    int id = s_active;
+    lv_obj_add_flag(s_app[id].root, LV_OBJ_FLAG_HIDDEN);
+    s_app[id].open = false; s_active = -1; indicators();
+}
+
+static void cycle() {
+    int nx = -1;
+    for (int st = 1; st <= APP_COUNT; ++st) {
+        int c = (s_active + st) % APP_COUNT;
+        if (s_app[c].open) { nx = c; break; }
+    }
+    if (nx >= 0) open_app(nx);
+}
+
+static void toggle_start() {
+    if (s_start_open) { s_start_open = false; lv_obj_add_flag(s_start, LV_OBJ_FLAG_HIDDEN); }
+    else { hide_ov(); s_start_open = true; lv_obj_clear_flag(s_start, LV_OBJ_FLAG_HIDDEN); }
+}
+
+static void open_run() {
+    hide_ov(); s_run_open = true; s_run_input.clear();
+    if (s_run_text) lv_label_set_text(s_run_text, "");
+    lv_obj_clear_flag(s_run, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void run_exec() {
+    std::string c = trim(s_run_input);
+    s_run_open = false; lv_obj_add_flag(s_run, LV_OBJ_FLAG_HIDDEN);
+    if (c.empty()) return;
+    if (c == "cmd" || c == "terminal" || c == "powershell") open_app(APP_TERM);
+    else { open_app(APP_TERM); term_push("Run: " + c); term_push("'" + c + "' is not recognized."); }
+}
+
+static void go_home() {
+    hide_ov();
+    for (int i = 0; i < APP_COUNT; ++i) lv_obj_add_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
+    s_active = -1; indicators();
+}
+
+static void handle(const KeyMsg &m) {
+    if (!s_boot_done) return;
+    const uint8_t code = m.code;
+    if (m.is_modifier) {
+        if (code == 0xE0) s_ctrl = m.pressed;
+        else if (code == 0xE2) s_alt = m.pressed;
+        else if (code == 0xE3) {
+            s_opt = m.pressed;
+            if (m.pressed) { s_opt_combo = false; s_opt_down_tick = xTaskGetTickCount(); }
+        }
+        return;
+    }
+    if (m.pressed) {
+        if (s_opt) s_opt_combo = true;
+        if (s_opt && code == 0x15) { open_run(); return; }
+        if (s_ctrl && (code == 0x1E || code == 0x1F || code == 0x20)) { open_app(code - 0x1E); return; }
+        if (s_alt && code == 0x2B) { cycle(); return; }
+        if (s_ctrl && code == 0x51) { minimize(); return; }
+        if (s_alt && code == 0x39) { close_win(); return; }
+        if (s_ctrl && code == 0x16) { close_win(); return; }
+        if (code == 0x29) {
+            if (s_run_open || s_start_open) { hide_ov(); return; }
+            if (s_active == APP_TERM) { s_term_input.clear(); term_render(); return; }
+        }
+        if (s_run_open) {
+            if (code == 0x28) { run_exec(); return; }
+            if (code == 0x2A) {
+                if (!s_run_input.empty()) s_run_input.pop_back();
+                if (s_run_text) lv_label_set_text(s_run_text, s_run_input.c_str());
+                return;
+            }
+            if (m.ch) { s_run_input.push_back(m.ch); if (s_run_text) lv_label_set_text(s_run_text, s_run_input.c_str()); }
+            return;
+        }
+        if (s_active == APP_TERM && !s_start_open) {
+            if (code == 0x28) { term_exec(); return; }
+            if (code == 0x2A) {
+                if (!s_term_input.empty()) s_term_input.pop_back();
+                term_render(); return;
+            }
+            if (m.ch) { s_term_input.push_back(m.ch); term_render(); }
+            return;
+        }
+        if (s_start_open) {
+            if (code == 0x1E) { open_app(APP_TERM); return; }
+            if (code == 0x1F) { open_app(APP_FILES); return; }
+            if (code == 0x20) { open_app(APP_SETTINGS); return; }
+            if (code == 0x28) { open_app(APP_TERM); return; }
+        }
+    } else if (code == 0xE3 && s_opt) {
+        s_opt = false;
+        if (!s_opt_combo && (xTaskGetTickCount() - s_opt_down_tick) < pdMS_TO_TICKS(400)) toggle_start();
+    } else if (code == 0xE0) s_ctrl = false;
+    else if (code == 0xE2) s_alt = false;
+}
+
+static void key_timer(lv_timer_t *t) {
+    (void)t; if (!s_keyq) return;
+    KeyMsg m;
+    while (xQueueReceive(s_keyq, &m, 0) == pdTRUE)
+        m.type == MSG_GO ? go_home() : handle(m);
+}
+
+static void clock_timer(lv_timer_t *t) {
+    (void)t; if (!s_clock) return;
+    time_t now = time(nullptr); struct tm tm; localtime_r(&now, &tm);
+    char b[16];
+    if (tm.tm_year < 125) snprintf(b, sizeof(b), "--:--");
+    else strftime(b, sizeof(b), "%H:%M", &tm);
+    lv_label_set_text(s_clock, b);
+}
+
+static int bphase = 0, bcount = 0;
+static void boot_timer(lv_timer_t *t) {
+    (void)t; bcount++;
+    static const int dur[3] = {15, 13, 16};
+    if (bcount < dur[bphase]) return;
+    bcount = 0; bphase++;
+    if (bphase == 1) { lv_obj_add_flag(s_boot_asus, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN); }
+    else if (bphase == 2) { lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN); }
+    else { lv_obj_add_flag(s_boot, LV_OBJ_FLAG_HIDDEN); s_boot_done = true; ESP_LOGI(TAG, "boot finished"); }
+}
+
+static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg, uint32_t fg) {
+    lv_obj_t *r = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, C_WIN_BG, LV_OPA_COVER, 0);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+    box(r, 0, 0, W, TITLE_H, C_TITLE_BG, LV_OPA_COVER, 0);
+    lbl(r, 6, 2, 140, TITLE_H - 2, title, 0x1B1B1B, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    lbl(r, W - 34, 2, 10, TITLE_H - 2, "_", 0x555555, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    lbl(r, W - 16, 2, 12, TITLE_H - 2, "x", 0x555555, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *bd = box(r, 0, TITLE_H, W, H - TASKBAR_H - TITLE_H, bg, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(bd, 4, 0);
+    lv_obj_t *tx = lbl(bd, 2, 2, W - 8, H - TASKBAR_H - TITLE_H - 8, body, fg, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_long_mode(tx, LV_LABEL_LONG_WRAP);
+    s_app[id].root = r; s_app[id].body = tx;
+    return r;
+}
+
+static void taskbar() {
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, LV_OPA_230, 0);
+    lv_obj_t *w = box(lv_scr_act(), 3, H - TASKBAR_H + 2, 14, 14, C_TASKBAR, LV_OPA_TRANSP, 2);
+    for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
+        box(w, c * 6, r * 6, 5, 5, C_TEXT, LV_OPA_COVER, 0);
+    const char *nm[3] = {">_", "DIR", "SET"};
+    for (int i = 0; i < 3; ++i) {
+        int bx = 22 + i * 24;
+        lv_obj_t *b = box(lv_scr_act(), bx, H - TASKBAR_H + 2, 22, 14, 0x2A2A2A, LV_OPA_COVER, 3);
+        lbl(b, 0, 1, 22, 12, nm[i], C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+        s_app[i].indicator = box(lv_scr_act(), bx + 8, H - 5, 6, 2, C_TEXT_DIM, LV_OPA_COVER, 1);
+        lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_clock = lbl(lv_scr_act(), W - 46, H - TASKBAR_H + 2, 42, 14, "--:--", C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+}
+
+static void start_menu() {
+    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 98, 152, 96, C_ACRYLIC, LV_OPA_245, 6);
+    lv_obj_set_style_border_color(s_start, lv_color_hex(C_BORDER), 0);
+    lv_obj_set_style_border_width(s_start, 1, 0);
+    lbl(s_start, 10, 8, 130, 14, "Search", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    box(s_start, 10, 24, 132, 1, C_BORDER, LV_OPA_COVER, 0);
+    const char *it[3] = {"Terminal", "Files", "Settings"};
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *b = box(s_start, 8, 30 + i * 20, 136, 18, 0x2E2E2E, LV_OPA_COVER, 4);
+        lbl(b, 8, 2, 120, 14, it[i], C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    }
+}
+
+static void run_dlg() {
+    s_run = box(lv_scr_act(), 22, H - TASKBAR_H - 30, 196, 24, 0x1F1F1F, LV_OPA_250, 5);
+    lv_obj_set_style_border_color(s_run, lv_color_hex(C_ACCENT), 0);
+    lv_obj_set_style_border_width(s_run, 1, 0);
+    lbl(s_run, 6, 3, 40, 18, "Run", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    s_run_text = lbl(s_run, 40, 3, 150, 18, "", C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+}
+
+static void boot() {
+    s_boot = box(lv_scr_act(), 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
+    s_boot_asus = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
+    lbl(s_boot_asus, 0, H / 2 - 16, W, 24, "ASUS", C_TEXT, &lv_font_montserrat_16, LV_TEXT_ALIGN_CENTER);
+    box(s_boot_asus, W / 2 - 22, H / 2 + 8, 44, 2, C_TEXT, LV_OPA_180, 1);
+    s_boot_win = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN);
+    for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
+        box(s_boot_win, W / 2 - 19 + c * 19, H / 2 - 19 + r * 19, 16, 16, C_TEXT, LV_OPA_COVER, 0);
+    s_boot_welcome = box(s_boot, 0, 0, W, H, 0x001A33, LV_OPA_COVER, 0);
+    lv_obj_add_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN);
+    lbl(s_boot_welcome, 0, H / 2 - 22, W, 18, "Welcome", C_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *sp = lv_spinner_create(s_boot_welcome);
+    lv_obj_set_size(sp, 22, 22);
+    lv_obj_align(sp, LV_ALIGN_CENTER, 0, 14);
+}
+
+static void desktop() {
+    lv_obj_t *d = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, 0x0A2A6B, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_color(d, lv_color_hex(0x4AA3FF), 0);
+    lv_obj_set_style_bg_grad_dir(d, LV_GRAD_DIR_VER, 0);
+    box(d, -40, 18, 130, 130, 0x1E6FD9, LV_OPA_60, LV_RADIUS_CIRCLE);
+    box(d, 70, -30, 150, 150, 0x6FB7FF, LV_OPA_35, LV_RADIUS_CIRCLE);
+    box(d, 120, 40, 120, 120, 0x9ED0FF, LV_OPA_25, LV_RADIUS_CIRCLE);
+}
+
+static void build() {
+    desktop(); taskbar();
+    window(APP_TERM, "Terminal", "Cardputer Win11 shell M0\nType 'help'.", C_TERM_BG, C_TERM_FG);
+    window(APP_FILES, "Files", "Files\n\nSD browser arrives next.\nCtrl+1/2/3 switch.\nOpt opens Start.", C_WIN_BG, 0x333333);
+    window(APP_SETTINGS, "Settings", "Settings\n\nWin11 desktop M0\nUTC+8 (SNTP next)\nOpt=Start Opt+R=Run\nCtrl+1/2/3 Alt+Tab\nGO=home", C_WIN_BG, 0x333333);
+    start_menu(); run_dlg(); boot();
+    lv_timer_create(clock_timer, 1000, nullptr);
+    lv_timer_create(key_timer, 10, nullptr);
+    lv_timer_create(boot_timer, 100, nullptr);
+    term_push("Cardputer Win11 shell M0");
+    term_push("Type 'help' for commands.");
+    indicators();
+    ESP_LOGI(TAG, "shell built");
+}
+
+void start() {
+    if (!s_keyq) s_keyq = xQueueCreate(16, sizeof(KeyMsg));
+    lv_async_call([](void *) { build(); }, nullptr);
+}
+
+void on_key(const KeyEvent &e) {
+    if (!s_keyq) return;
+    KeyMsg m{};
+    m.type = MSG_KEY; m.code = e.key_code; m.pressed = e.pressed; m.is_modifier = e.is_modifier;
+    m.ch = (e.key_char && e.key_char[0] >= 32 && e.key_char[0] < 127) ? e.key_char[0] : 0;
+    xQueueSend(s_keyq, &m, 0);
+}
+
+void go_home() {
+    if (!s_keyq) return;
+    KeyMsg m{}; m.type = MSG_GO;
+    xQueueSend(s_keyq, &m, 0);
+}
+
+}  // namespace win11
