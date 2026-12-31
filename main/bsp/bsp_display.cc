@@ -10,9 +10,9 @@
 #include "esp_lcd_panel_st7789.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "heap.h"
 
 static const char *TAG = "bsp_disp";
 
