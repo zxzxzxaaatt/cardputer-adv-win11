@@ -145,11 +145,15 @@ std::string sd_list(const std::string &path) {
         if (p.back() != '/') p += '/';
         p += ent->d_name;
         struct stat st;
+        // Bound the displayed name so -Wformat-truncation is happy and the
+        // narrow 240px terminal stays readable.
+        char name[40];
+        snprintf(name, sizeof(name), "%.30s", ent->d_name);
         char line[128];
         if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-            snprintf(line, sizeof(line), "[D] %s", ent->d_name);
+            snprintf(line, sizeof(line), "[D] %s", name);
         } else {
-            snprintf(line, sizeof(line), "    %s  %s", ent->d_name,
+            snprintf(line, sizeof(line), "    %s  %s", name,
                      human_size(st.st_size).c_str());
         }
         out += line;
