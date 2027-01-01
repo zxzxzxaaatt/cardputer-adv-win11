@@ -37,9 +37,12 @@ static constexpr uint32_t C_WIN_BG = 0xF3F3F3;
 static constexpr uint32_t C_TITLE_BG = 0xFFFFFF;
 
 static constexpr int W = 240, H = 135, TASKBAR_H = 18, TITLE_H = 15;
-static constexpr int APP_COUNT = 3, MAX_TERM_LINES = 8;
+static constexpr int APP_COUNT = 5, MAX_TERM_LINES = 8;
 
-enum AppId { APP_TERM = 0, APP_FILES = 1, APP_SETTINGS = 2 };
+enum AppId {
+    APP_TERM = 0, APP_FILES = 1, APP_SETTINGS = 2,
+    APP_CALC = 3, APP_NOTES = 4
+};
 enum MsgType { MSG_KEY = 0, MSG_GO = 1 };
 
 struct KeyMsg {
@@ -110,12 +113,27 @@ static void app_icon(lv_obj_t *p, int id, int x, int y) {
         box(p, x + 1, y + 4, 12, 8, 0xF2C14E, LV_OPA_COVER, 1);
         box(p, x + 1, y + 2, 5, 2, 0xF2C14E, LV_OPA_COVER, 1);
         box(p, x + 1, y + 6, 12, 1, 0xD9A92E, LV_OPA_COVER, 0);
-    } else {
+    } else if (id == APP_SETTINGS) {
         lv_obj_t *ring = box(p, x + 2, y + 2, 10, 10, 0x000000,
                              LV_OPA_TRANSP, LV_RADIUS_CIRCLE);
         lv_obj_set_style_border_color(ring, lv_color_hex(0x555555), 0);
         lv_obj_set_style_border_width(ring, 1, 0);
         box(p, x + 6, y + 6, 2, 2, 0x555555, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    } else if (id == APP_CALC) {
+        lv_obj_t *fr = box(p, x + 1, y + 1, 12, 12, 0x000000,
+                           LV_OPA_TRANSP, 1);
+        lv_obj_set_style_border_color(fr, lv_color_hex(0x555555), 0);
+        lv_obj_set_style_border_width(fr, 1, 0);
+        box(p, x + 3, y + 3, 8, 2, 0x888888, LV_OPA_COVER, 0);
+        for (int r = 0; r < 2; ++r)
+            for (int c = 0; c < 3; ++c)
+                box(p, x + 3 + c * 3, y + 7 + r * 3, 2, 1, 0x777777,
+                    LV_OPA_COVER, 0);
+    } else if (id == APP_NOTES) {
+        box(p, x + 2, y + 1, 10, 12, 0xFFFFFF, LV_OPA_COVER, 1);
+        box(p, x + 4, y + 4, 6, 1, 0x9A9A9A, LV_OPA_COVER, 0);
+        box(p, x + 4, y + 6, 6, 1, 0x9A9A9A, LV_OPA_COVER, 0);
+        box(p, x + 4, y + 8, 4, 1, 0x9A9A9A, LV_OPA_COVER, 0);
     }
 }
 
@@ -287,6 +305,11 @@ static void go_home_impl() {
     s_active = -1; indicators();
 }
 
+static bool is_app_digit(uint8_t code) {
+    // HID usage codes 0x1E..0x22 = keys 1..5.
+    return code >= 0x1E && code <= 0x22;
+}
+
 static void handle(const KeyMsg &m) {
     const uint8_t code = m.code;
 
@@ -341,7 +364,7 @@ static void handle(const KeyMsg &m) {
     if (m.pressed) {
         if (s_opt) s_opt_combo = true;
         if (s_opt && code == 0x15) { open_run(); return; }
-        if (s_ctrl && (code == 0x1E || code == 0x1F || code == 0x20)) { open_app(code - 0x1E); return; }
+        if (s_ctrl && is_app_digit(code)) { open_app(code - 0x1E); return; }
         if (s_alt && code == 0x2B) { cycle(); return; }
         if (s_ctrl && code == 0x51) { minimize(); return; }
         if (s_alt && code == 0x39) { close_win(); return; }
@@ -359,11 +382,6 @@ static void handle(const KeyMsg &m) {
         }
         if (code == 0x29) {
             if (s_run_open || s_start_open) { hide_ov(); return; }
-            if (s_active == APP_FILES) {
-                if (gui_app_key(APP_FILES, code, 0)) return;
-                close_win();
-                return;
-            }
             if (s_active == APP_TERM) { s_term_input.clear(); term_render(); return; }
         }
         if (s_run_open) {
@@ -376,8 +394,14 @@ static void handle(const KeyMsg &m) {
             if (m.ch) { s_run_input.push_back(m.ch); if (s_run_text) lv_label_set_text(s_run_text, s_run_input.c_str()); }
             return;
         }
-        if (s_active == APP_FILES && !s_start_open) {
-            if (gui_app_key(APP_FILES, code, m.ch)) return;
+        // GUI apps (Files/Settings/Calculator/Memo) own their keys.
+        // A false return means the app wants the shell to close the window
+        // (e.g. Files/Memo at the root list pressing Esc/Backspace).
+        if (s_active >= APP_FILES && !s_start_open) {
+            bool handled = gui_app_key(s_active, code, m.ch);
+            if (handled) return;
+            if (code == 0x29 || code == 0x2A) { close_win(); return; }
+            return;
         }
         if (s_active == APP_TERM && !s_start_open) {
             if (code == 0x28) { term_exec(); return; }
@@ -389,9 +413,7 @@ static void handle(const KeyMsg &m) {
             return;
         }
         if (s_start_open) {
-            if (code == 0x1E) { open_app(APP_TERM); return; }
-            if (code == 0x1F) { open_app(APP_FILES); return; }
-            if (code == 0x20) { open_app(APP_SETTINGS); return; }
+            if (is_app_digit(code)) { open_app(code - 0x1E); return; }
             if (code == 0x28) { open_app(APP_TERM); return; }
         }
     } else if (code == 0xE3 && s_opt) {
@@ -480,8 +502,9 @@ static void taskbar() {
     box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 238, 0);
     box(lv_scr_act(), 0, H - TASKBAR_H, W, 1, 0xD6D6D6, 255, 0);
 
-    // Win11 centered cluster: Start + 3 apps.
-    const int icon_s = 16, app_w = 26, gap = 4;
+    // Win11 centered cluster: Start + 5 apps. With 5 compact 22px tiles the
+    // whole cluster stays clear of the right-side clock on a 240px screen.
+    const int icon_s = 16, app_w = 22, gap = 3;
     const int total = icon_s + gap + APP_COUNT * app_w + (APP_COUNT - 1) * gap;
     const int x0 = (W - total) / 2;
     const int ty = H - TASKBAR_H + 1;
@@ -501,27 +524,32 @@ static void taskbar() {
                                  6, 2, 0x8A8A8A, LV_OPA_COVER, 1);
         lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
     }
-    s_clock = lbl(lv_scr_act(), W - 46, H - TASKBAR_H + 2, 42, 14, "--:--",
+    s_clock = lbl(lv_scr_act(), W - 40, H - TASKBAR_H + 2, 38, 14, "--:--",
                   C_INK, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 }
 
 static void start_menu() {
-    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 100, 158, 100, C_ACRYLIC,
+    // Compact Start menu sized to fit 5 entries on the 240x135 screen.
+    const int MW = 176, MH = 114;
+    const int MX = (W - MW) / 2, MY = H - TASKBAR_H - MH - 2;
+    s_start = box(lv_scr_act(), MX, MY, MW, MH, C_ACRYLIC,
                   248, 8);
     lv_obj_set_style_border_color(s_start, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_border_width(s_start, 1, 0);
     // Search box
-    lv_obj_t *search = box(s_start, 10, 8, 138, 18, 0xFFFFFF, LV_OPA_COVER, 6);
+    lv_obj_t *search = box(s_start, 10, 8, MW - 20, 16, 0xFFFFFF, LV_OPA_COVER, 6);
     lv_obj_set_style_border_color(search, lv_color_hex(0xD0D0D0), 0);
     lv_obj_set_style_border_width(search, 1, 0);
-    lbl(search, 8, 2, 120, 14, "Search", C_INK_DIM,
+    lbl(search, 8, 1, MW - 30, 14, "Search", C_INK_DIM,
         &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
-    const char *it[3] = {"Terminal", "Files", "Settings"};
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t *b = box(s_start, 8, 32 + i * 20, 142, 18, 0x000000,
+    const char *it[APP_COUNT] = {
+        "Terminal", "Files", "Settings", "Calculator", "Memo"
+    };
+    for (int i = 0; i < APP_COUNT; ++i) {
+        lv_obj_t *b = box(s_start, 8, 28 + i * 17, MW - 16, 15, 0x000000,
                           8, 5);
-        app_icon(b, i, 4, 2);
-        lbl(b, 26, 2, 110, 14, it[i], C_INK,
+        app_icon(b, i, 4, 1);
+        lbl(b, 24, 1, MW - 30, 13, it[i], C_INK,
             &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     }
 }
@@ -645,6 +673,8 @@ static void build() {
     window(APP_TERM, "Terminal", "Cardputer Win11 shell M2\nType 'help'.\nCtrl+W = WiFi setup.", C_TERM_BG, C_TERM_FG);
     window(APP_FILES, "Files", "", C_WIN_BG, 0x333333);
     window(APP_SETTINGS, "Settings", "", C_WIN_BG, 0x333333);
+    window(APP_CALC, "Calculator", "", C_WIN_BG, 0x333333);
+    window(APP_NOTES, "Memo", "", C_WIN_BG, 0x333333);
     start_menu(); run_dlg(); boot();
     lv_timer_create(clock_timer, 1000, nullptr);
     lv_timer_create(key_timer, 10, nullptr);
