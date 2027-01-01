@@ -307,13 +307,38 @@ static void clock_timer(lv_timer_t *t) {
 
 static int bphase = 0, bcount = 0;
 static void boot_timer(lv_timer_t *t) {
-    (void)t; bcount++;
+    // Once finished, delete the whole boot screen and stop this timer so no
+    // hidden-object animation or out-of-range phase access can run later.
+    if (s_boot_done || !s_boot) {
+        lv_timer_delete(t);
+        return;
+    }
+    bcount++;
     static const int dur[3] = {15, 13, 16};
+    if (bphase >= 3) {
+        s_boot_done = true;
+        lv_timer_delete(t);
+        return;
+    }
     if (bcount < dur[bphase]) return;
-    bcount = 0; bphase++;
-    if (bphase == 1) { lv_obj_add_flag(s_boot_asus, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN); }
-    else if (bphase == 2) { lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN); lv_obj_clear_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN); }
-    else { lv_obj_add_flag(s_boot, LV_OBJ_FLAG_HIDDEN); s_boot_done = true; ESP_LOGI(TAG, "boot finished"); }
+    bcount = 0;
+    bphase++;
+    if (bphase == 1) {
+        if (s_boot_asus) lv_obj_add_flag(s_boot_asus, LV_OBJ_FLAG_HIDDEN);
+        if (s_boot_win) lv_obj_clear_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN);
+    } else if (bphase == 2) {
+        if (s_boot_win) lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN);
+        if (s_boot_welcome) lv_obj_clear_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        s_boot_done = true;
+        lv_obj_delete(s_boot);
+        s_boot = nullptr;
+        s_boot_asus = nullptr;
+        s_boot_win = nullptr;
+        s_boot_welcome = nullptr;
+        ESP_LOGI(TAG, "boot finished");
+        lv_timer_delete(t);
+    }
 }
 
 static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg, uint32_t fg) {
@@ -380,9 +405,10 @@ static void boot() {
     s_boot_welcome = box(s_boot, 0, 0, W, H, 0x001A33, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN);
     lbl(s_boot_welcome, 0, H / 2 - 22, W, 18, "Welcome", C_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_CENTER);
-    lv_obj_t *sp = lv_spinner_create(s_boot_welcome);
-    lv_obj_set_size(sp, 22, 22);
-    lv_obj_align(sp, LV_ALIGN_CENTER, 0, 14);
+    // Static progress bar instead of an LVGL spinner animation: keeps the
+    // boot screen free of recurring anim timers on very low RAM.
+    box(s_boot_welcome, W / 2 - 30, H / 2 + 6, 60, 3, 0x2A4A7A, LV_OPA_COVER, 1);
+    box(s_boot_welcome, W / 2 - 30, H / 2 + 6, 34, 3, C_ACCENT, LV_OPA_COVER, 1);
 }
 
 static void desktop() {
