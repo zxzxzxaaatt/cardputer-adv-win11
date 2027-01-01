@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace win11 {
 
@@ -12,12 +13,22 @@ struct SdInfo {
     uint64_t free_bytes = 0;
 };
 
+struct SdEntry {
+    std::string name;
+    bool is_dir = false;
+    uint64_t size = 0;
+};
+
 // Mount the onboard microSD over SPI2 (SCK=40 MOSI=14 MISO=39 CS=12).
 // Spawns a delayed background mount task; never blocks boot and never
 // aborts if no card is present.
 void sd_init();
 bool sd_ready();
 SdInfo sd_info();
+
+// Structured directory listing for the GUI file browser. Returns false
+// when the path is invalid or cannot be opened.
+bool sd_scan(const std::string &path, std::vector<SdEntry> &out);
 
 // List a directory as one multi-line text block (D/F marker + size).
 std::string sd_list(const std::string &path);
