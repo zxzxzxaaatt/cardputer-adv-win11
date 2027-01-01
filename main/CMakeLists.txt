@@ -4,6 +4,9 @@ idf_component_register(
         "ui/ui_shell.cc"
         "assets/wallpaper_data.c"
         "net/net_wifi.cc"
+        "storage/sd_card.cc"
+        "app/extras.cc"
+        "app/term_cmds.cc"
         "bsp/bsp_display.cc"
         "bsp/bsp_keyboard.cc"
         "bsp/i2c_device.cc"
@@ -13,6 +16,8 @@ idf_component_register(
         "bsp"
         "ui"
         "net"
+        "storage"
+        "app"
     REQUIRES
         esp_lcd
         esp_driver_spi
@@ -24,4 +29,8 @@ idf_component_register(
         esp_netif
         esp_event
         esp_http_server
+        fatfs
+        esp_driver_sdspi
+        esp_driver_sdmmc
+        esp_adc
 )
