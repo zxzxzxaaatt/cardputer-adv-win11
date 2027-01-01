@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/build-win11.yml'
       - 'main/**'
+      - 'tools/**'
       - 'partitions/**'
       - 'sdkconfig.defaults'
       - 'CMakeLists.txt'
@@ -27,6 +28,37 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+
+      - name: Fetch Bloom wallpaper and generate RGB565 array
+        shell: bash
+        run: |
+          set -eo pipefail
+          if ! python3 -c "import PIL" 2>/dev/null; then
+            echo "Installing Pillow..."
+            ( apt-get update -qq && apt-get install -y -qq python3-pil ) \
+              || python3 -m pip install --quiet --break-system-packages pillow
+          fi
+          mkdir -p main/assets
+          URLS=(
+            "https://aka.doubaocdn.com/l/t3t5qfU6VV"
+            "https://aka.doubaocdn.com/l/joABbcptg2"
+            "https://aka.doubaocdn.com/l/jd1hxV0Zb0"
+          )
+          ok=0
+          for u in "${URLS[@]}"; do
+            echo "Trying wallpaper: $u"
+            if curl -fL --retry 3 --connect-timeout 20 -o /tmp/bloom.jpg "$u" \
+               && python3 tools/make_wallpaper.py /tmp/bloom.jpg main/assets/wallpaper_data.c; then
+              ok=1
+              break
+            fi
+            echo "failed, trying next mirror"
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::Wallpaper download/conversion failed"
+            exit 1
+          fi
+          wc -c main/assets/wallpaper_data.c
 
       - name: Build
         shell: bash
@@ -78,7 +110,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: win11-m0
-          name: Win11 desktop M1.1 (no-PSRAM boot fix + crash fix)
+          name: Win11 desktop M1.2 (Bloom wallpaper + light taskbar + OPT fix)
           overwrite_files: true
           make_latest: true
           fail_on_unmatched_files: false
@@ -90,13 +122,18 @@ jobs:
             - `win11-app.bin` app only at **0x20000** (ota_0).
             - `win11-app.elf` symbols for crash decoding (not for flashing).
 
-            **M1.1 fixes:**
-            - Disable PSRAM: Cardputer ADV is ESP32-S3FN8 with no PSRAM.
-            - Stop boot timer and delete boot screen after animation; remove spinner anim.
-            - Enlarge LVGL task stack to 8192.
+            **M1.2 changes:**
+            - Real Windows 11 Bloom bitmap wallpaper (240x135 RGB565, generated in CI).
+            - Light Win11 taskbar with centered icons and a blue Start logo.
+            - Start menu / Run dialog restyled to the light Win11 palette.
+            - Fixed OPT short-press not opening Start: modifier release was handled by an early return.
+            - RGB565 byte-swap + LVGL offset fix for color/tearing/offset on ST7789.
+            - Larger ASUS wordmark and boot spinners.
 
-            **Features:** ASUS->Windows->Welcome boot; blue wave wallpaper; taskbar; Start/Run;
-            Terminal; Ctrl+1/2/3, Alt+Tab, Ctrl+Down minimize, Ctrl+Q close, GO=home;
+            **Earlier fixes:** no-PSRAM boot abort; boot timer out-of-range crash; missing display ON.
+
+            **Features:** ASUS->Windows->Welcome boot; taskbar; Start/Run; Terminal;
+            Ctrl+1/2/3, Alt+Tab, Ctrl+Down minimize, Ctrl+Q close, GO=home;
             WiFi provisioning (Ctrl+W / AP Cardputer-Win11) + NTP UTC+8.
           files: |
             win11-flash.bin
