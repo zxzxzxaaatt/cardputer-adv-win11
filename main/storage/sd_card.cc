@@ -5,6 +5,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <utility>
 
 #include "driver/gpio.h"
 #include "driver/spi_common.h"
@@ -116,6 +117,35 @@ std::string sd_resolve(const std::string &user_path) {
     return std::string(MOUNT_POINT) + "/" + q;
 }
 
+bool sd_scan(const std::string &path, std::vector<SdEntry> &out) {
+    out.clear();
+    std::string full = sd_resolve(path);
+    if (full.empty()) return false;
+    DIR *dir = opendir(full.c_str());
+    if (!dir) return false;
+
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+        if (strcmp(ent->d_name, ".") == 0 ||
+            strcmp(ent->d_name, "..") == 0)
+            continue;
+        std::string p = full;
+        if (p.back() != '/') p += '/';
+        p += ent->d_name;
+        struct stat st;
+        SdEntry e;
+        e.name = ent->d_name;
+        if (stat(p.c_str(), &st) == 0) {
+            e.is_dir = S_ISDIR(st.st_mode);
+            e.size = static_cast<uint64_t>(st.st_size);
+        }
+        out.push_back(std::move(e));
+        if (out.size() >= 64) break;
+    }
+    closedir(dir);
+    return true;
+}
+
 static std::string human_size(off_t bytes) {
     char buf[24];
     if (bytes >= 1024 * 1024)
@@ -145,8 +175,6 @@ std::string sd_list(const std::string &path) {
         if (p.back() != '/') p += '/';
         p += ent->d_name;
         struct stat st;
-        // Bound the displayed name so -Wformat-truncation is happy and the
-        // narrow 240px terminal stays readable.
         char name[40];
         snprintf(name, sizeof(name), "%.30s", ent->d_name);
         char line[128];
