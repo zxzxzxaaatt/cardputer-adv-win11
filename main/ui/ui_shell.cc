@@ -17,18 +17,17 @@ namespace win11 {
 
 static const char *TAG = "win11_ui";
 
-// Windows 11 blue palette (Bloom wallpaper / Mica-ish dark acrylic).
+// Windows 11 blue palette (Bloom wallpaper / Mica-ish acrylic).
 static constexpr uint32_t C_WALL_TOP = 0x2E8BE6;
 static constexpr uint32_t C_WALL_BOT = 0x0A4E9C;
-static constexpr uint32_t C_WALL_GLOW1 = 0x9FD0FF;
-static constexpr uint32_t C_WALL_GLOW2 = 0x6FB6FF;
-static constexpr uint32_t C_WALL_GLOW3 = 0x1E6FD9;
-static constexpr uint32_t C_TASKBAR = 0x161616;
-static constexpr uint32_t C_ACRYLIC = 0x222222;
-static constexpr uint32_t C_BORDER = 0x3D3D3D;
+static constexpr uint32_t C_TASKBAR = 0xF3F3F3;
+static constexpr uint32_t C_ACRYLIC = 0xF6F6F6;
+static constexpr uint32_t C_BORDER = 0xD2D2D2;
 static constexpr uint32_t C_TEXT = 0xFFFFFF;
 static constexpr uint32_t C_TEXT_DIM = 0xB8B8B8;
-static constexpr uint32_t C_ACCENT = 0x2D7DD2;
+static constexpr uint32_t C_INK = 0x1B1B1B;       // dark text on light taskbar/menu
+static constexpr uint32_t C_INK_DIM = 0x6B6B6B;
+static constexpr uint32_t C_ACCENT = 0x0067C0;    // Win11 blue (Start logo / active indicator)
 static constexpr uint32_t C_TERM_BG = 0x0C0C0C;
 static constexpr uint32_t C_TERM_FG = 0xCCCCCC;
 static constexpr uint32_t C_WIN_BG = 0xF3F3F3;
@@ -101,7 +100,7 @@ static lv_obj_t *lbl(lv_obj_t *p, int x, int y, int w, int h, const char *t,
 // Tiny low-pixel vector icons (14px). No external image assets / RAM decode.
 static void app_icon(lv_obj_t *p, int id, int x, int y) {
     if (id == APP_TERM) {
-        lbl(p, x - 1, y - 1, 16, 14, ">_", 0xFFFFFF,
+        lbl(p, x - 1, y - 1, 16, 14, ">_", C_INK,
             &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
     } else if (id == APP_FILES) {
         box(p, x + 1, y + 4, 12, 8, 0xF2C14E, LV_OPA_COVER, 1);
@@ -110,9 +109,9 @@ static void app_icon(lv_obj_t *p, int id, int x, int y) {
     } else {
         lv_obj_t *ring = box(p, x + 2, y + 2, 10, 10, 0x000000,
                              LV_OPA_TRANSP, LV_RADIUS_CIRCLE);
-        lv_obj_set_style_border_color(ring, lv_color_hex(0xE6E6E6), 0);
+        lv_obj_set_style_border_color(ring, lv_color_hex(0x555555), 0);
         lv_obj_set_style_border_width(ring, 1, 0);
-        box(p, x + 6, y + 6, 2, 2, 0xE6E6E6, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+        box(p, x + 6, y + 6, 2, 2, 0x555555, LV_OPA_COVER, LV_RADIUS_CIRCLE);
     }
 }
 
@@ -178,7 +177,7 @@ static void indicators() {
             lv_obj_set_style_bg_color(s_app[i].indicator, lv_color_hex(C_ACCENT), 0);
             lv_obj_clear_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
         } else if (s_app[i].open) {
-            lv_obj_set_style_bg_color(s_app[i].indicator, lv_color_hex(C_TEXT_DIM), 0);
+            lv_obj_set_style_bg_color(s_app[i].indicator, lv_color_hex(0x8A8A8A), 0);
             lv_obj_clear_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
         } else lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
     }
@@ -249,17 +248,56 @@ static void go_home_impl() {
 }
 
 static void handle(const KeyMsg &m) {
-    if (!s_boot_done) return;
     const uint8_t code = m.code;
-    if (m.is_modifier) {
-        if (code == 0xE0) s_ctrl = m.pressed;
-        else if (code == 0xE2) s_alt = m.pressed;
-        else if (code == 0xE3) {
-            s_opt = m.pressed;
-            if (m.pressed) { s_opt_combo = false; s_opt_down_tick = xTaskGetTickCount(); }
+
+    // Keep modifier state coherent even while the boot screen is up; UI
+    // toggles are deferred until boot finishes.
+    if (!s_boot_done) {
+        if (m.is_modifier) {
+            if (code == 0xE0) s_ctrl = m.pressed;
+            else if (code == 0xE2) s_alt = m.pressed;
+            else if (code == 0xE3) {
+                if (m.pressed) {
+                    s_opt = true;
+                    s_opt_combo = false;
+                    s_opt_down_tick = xTaskGetTickCount();
+                } else {
+                    s_opt = false;
+                }
+            }
         }
         return;
     }
+
+    if (m.is_modifier) {
+        if (code == 0xE0) {
+            s_ctrl = m.pressed;
+        } else if (code == 0xE2) {
+            s_alt = m.pressed;
+        } else if (code == 0xE3) {
+            if (m.pressed) {
+                s_opt = true;
+                s_opt_combo = false;
+                s_opt_down_tick = xTaskGetTickCount();
+                ESP_LOGI(TAG, "OPT down");
+            } else {
+                // OPT release arrives here (is_modifier=true). The old code
+                // returned early, so the short-press Start toggle was
+                // unreachable. Handle the tap right here.
+                bool was_opt = s_opt;
+                s_opt = false;
+                uint32_t held = xTaskGetTickCount() - s_opt_down_tick;
+                ESP_LOGI(TAG, "OPT up combo=%d held=%lu ms",
+                         (int)s_opt_combo, (unsigned long)(held * portTICK_PERIOD_MS));
+                if (was_opt && !s_opt_combo &&
+                    held < pdMS_TO_TICKS(600)) {
+                    toggle_start();
+                }
+            }
+        }
+        return;
+    }
+
     if (m.pressed) {
         if (s_opt) s_opt_combo = true;
         if (s_opt && code == 0x15) { open_run(); return; }
@@ -305,8 +343,12 @@ static void handle(const KeyMsg &m) {
             if (code == 0x28) { open_app(APP_TERM); return; }
         }
     } else if (code == 0xE3 && s_opt) {
+        // Fallback for keyboards that report OPT release as a normal key.
         s_opt = false;
-        if (!s_opt_combo && (xTaskGetTickCount() - s_opt_down_tick) < pdMS_TO_TICKS(400)) toggle_start();
+        if (!s_opt_combo &&
+            (xTaskGetTickCount() - s_opt_down_tick) < pdMS_TO_TICKS(600)) {
+            toggle_start();
+        }
     } else if (code == 0xE0) s_ctrl = false;
     else if (code == 0xE2) s_alt = false;
 }
@@ -380,8 +422,9 @@ static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg
 }
 
 static void taskbar() {
-    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 228, 0);
-    box(lv_scr_act(), 0, H - TASKBAR_H, W, 1, 0x404040, 140, 0);
+    // Win11 light acrylic taskbar.
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 238, 0);
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, 1, 0xD6D6D6, 255, 0);
 
     // Win11 centered cluster: Start + 3 apps.
     const int icon_s = 16, app_w = 26, gap = 4;
@@ -389,22 +432,23 @@ static void taskbar() {
     const int x0 = (W - total) / 2;
     const int ty = H - TASKBAR_H + 1;
 
+    // Blue Windows logo on the light taskbar.
     lv_obj_t *start = box(lv_scr_act(), x0, ty, icon_s, icon_s, 0xFFFFFF,
                           LV_OPA_TRANSP, 3);
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
-        box(start, 2 + c * 6, 2 + r * 6, 5, 5, C_TEXT, LV_OPA_COVER, 0);
+        box(start, 2 + c * 6, 2 + r * 6, 5, 5, C_ACCENT, LV_OPA_COVER, 0);
 
     for (int i = 0; i < APP_COUNT; ++i) {
         int bx = x0 + icon_s + gap + i * (app_w + gap);
-        lv_obj_t *b = box(lv_scr_act(), bx, ty, app_w, icon_s, 0xFFFFFF,
-                          16, 4);
+        lv_obj_t *b = box(lv_scr_act(), bx, ty, app_w, icon_s, 0x000000,
+                          10, 4);
         app_icon(b, i, (app_w - 14) / 2, 1);
         s_app[i].indicator = box(lv_scr_act(), bx + app_w / 2 - 3, H - 4,
-                                 6, 2, C_TEXT_DIM, LV_OPA_COVER, 1);
+                                 6, 2, 0x8A8A8A, LV_OPA_COVER, 1);
         lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
     }
     s_clock = lbl(lv_scr_act(), W - 46, H - TASKBAR_H + 2, 42, 14, "--:--",
-                  C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+                  C_INK, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 }
 
 static void start_menu() {
@@ -413,15 +457,17 @@ static void start_menu() {
     lv_obj_set_style_border_color(s_start, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_border_width(s_start, 1, 0);
     // Search box
-    lv_obj_t *search = box(s_start, 10, 8, 138, 18, 0x2E2E2E, LV_OPA_COVER, 6);
-    lbl(search, 8, 2, 120, 14, "Search", C_TEXT_DIM,
+    lv_obj_t *search = box(s_start, 10, 8, 138, 18, 0xFFFFFF, LV_OPA_COVER, 6);
+    lv_obj_set_style_border_color(search, lv_color_hex(0xD0D0D0), 0);
+    lv_obj_set_style_border_width(search, 1, 0);
+    lbl(search, 8, 2, 120, 14, "Search", C_INK_DIM,
         &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     const char *it[3] = {"Terminal", "Files", "Settings"};
     for (int i = 0; i < 3; ++i) {
-        lv_obj_t *b = box(s_start, 8, 32 + i * 20, 142, 18, 0xFFFFFF,
-                          14, 5);
+        lv_obj_t *b = box(s_start, 8, 32 + i * 20, 142, 18, 0x000000,
+                          8, 5);
         app_icon(b, i, 4, 2);
-        lbl(b, 26, 2, 110, 14, it[i], C_TEXT,
+        lbl(b, 26, 2, 110, 14, it[i], C_INK,
             &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     }
 }
@@ -429,14 +475,14 @@ static void start_menu() {
 static void run_dlg() {
     // Win11-style Run bar anchored to the lower-left: small leading glyph
     // box plus a single input field.
-    s_run = box(lv_scr_act(), 8, H - TASKBAR_H - 30, W - 16, 26, 0x1F1F1F,
+    s_run = box(lv_scr_act(), 8, H - TASKBAR_H - 30, W - 16, 26, 0xFFFFFF,
                 252, 8);
-    lv_obj_set_style_border_color(s_run, lv_color_hex(0x555555), 0);
+    lv_obj_set_style_border_color(s_run, lv_color_hex(0x9A9A9A), 0);
     lv_obj_set_style_border_width(s_run, 1, 0);
     lv_obj_t *glyph = box(s_run, 6, 6, 14, 14, C_ACCENT, LV_OPA_COVER, 3);
     lbl(glyph, 0, 1, 14, 12, ">_", C_TEXT,
         &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
-    s_run_text = lbl(s_run, 26, 5, W - 52, 16, "", C_TEXT,
+    s_run_text = lbl(s_run, 26, 5, W - 52, 16, "", C_INK,
                     &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
 }
 
@@ -479,20 +525,29 @@ static void boot() {
     lv_obj_set_style_arc_width(sp2, 2, LV_PART_INDICATOR);
 }
 
-static void desktop() {
-    // Blue vertical gradient (Win11 default Bloom family), with very large,
-    // low-alpha ellipses to fake the soft blurred folds instead of hard
-    // "sun" discs.
-    lv_obj_t *d = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, C_WALL_TOP,
-                      LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_grad_color(d, lv_color_hex(C_WALL_BOT), 0);
-    lv_obj_set_style_bg_grad_dir(d, LV_GRAD_DIR_VER, 0);
+extern "C" const uint16_t wallpaper_data[240 * 135];
 
-    box(d, -78, -58, 170, 150, C_WALL_GLOW1, 16, LV_RADIUS_CIRCLE);
-    box(d, 96, -34, 150, 130, C_WALL_GLOW2, 14, LV_RADIUS_CIRCLE);
-    box(d, 24, 46, 150, 120, C_WALL_GLOW3, 20, LV_RADIUS_CIRCLE);
-    box(d, 150, 40, 120, 100, C_WALL_GLOW1, 12, LV_RADIUS_CIRCLE);
-    box(d, -30, 30, 90, 90, 0xFFFFFF, 8, LV_RADIUS_CIRCLE);
+static lv_image_dsc_t s_wall_dsc;
+static bool s_wall_ready = false;
+
+static void desktop() {
+    // Real Windows 11 Bloom wallpaper, 240x135 RGB565 compiled into flash.
+    // The data is read directly by LVGL (no runtime decode / extra RAM).
+    if (!s_wall_ready) {
+        std::memset(&s_wall_dsc, 0, sizeof(s_wall_dsc));
+        s_wall_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+        s_wall_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+        s_wall_dsc.header.w = 240;
+        s_wall_dsc.header.h = 135;
+        s_wall_dsc.header.stride = 240 * 2;
+        s_wall_dsc.data_size = 240 * 135 * 2;
+        s_wall_dsc.data = reinterpret_cast<const uint8_t *>(wallpaper_data);
+        s_wall_ready = true;
+    }
+    lv_obj_t *img = lv_image_create(lv_scr_act());
+    lv_obj_remove_style_all(img);
+    lv_image_set_src(img, &s_wall_dsc);
+    lv_obj_set_pos(img, 0, 0);
 }
 
 static void build() {
