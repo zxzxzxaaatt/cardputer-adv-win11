@@ -106,7 +106,8 @@ lv_display_t *bsp_display_init(void) {
     ESP_ERROR_CHECK(esp_timer_create(&ta, &tt));
     ESP_ERROR_CHECK(esp_timer_start_periodic(tt, 5000));
 
-    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 4096, nullptr, 2, nullptr, 0);
+    // LVGL 9 rendering + std::string terminal formatting needs more stack.
+    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 8192, nullptr, 2, nullptr, 0);
     ESP_LOGI(TAG, "display ready");
     return s_disp;
 }
