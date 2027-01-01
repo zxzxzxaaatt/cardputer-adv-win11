@@ -6,7 +6,10 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+#include "driver/gpio.h"
 #include "driver/spi_common.h"
+#include "driver/spi_master.h"
+#include "driver/sdspi_host.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
@@ -32,6 +35,7 @@ static void mount_task(void *arg) {
     // Let the boot sequence finish before the (possibly slow) card probe.
     vTaskDelay(pdMS_TO_TICKS(1200));
 
+    // The SD card shares the SPI2 bus (separate from the display's SPI3).
     spi_bus_config_t bus_cfg = {};
     bus_cfg.mosi_io_num = SD_PIN_MOSI;
     bus_cfg.miso_io_num = SD_PIN_MISO;
@@ -40,19 +44,33 @@ static void mount_task(void *arg) {
     bus_cfg.quadhd_io_num = GPIO_NUM_NC;
     bus_cfg.max_transfer_sz = 4096;
 
+    esp_err_t ret = spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "spi bus init failed: %s", esp_err_to_name(ret));
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    // IDF v5.2+/v6.x: the convenience mount takes an sdmmc_host_t and the
+    // SPI bus must already be initialized (the bus_config is no longer a
+    // parameter of esp_vfs_fat_sdspi_mount).
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI2_HOST;
+
     sdspi_device_config_t slot_cfg = SDSPI_DEVICE_CONFIG_DEFAULT();
     slot_cfg.host_id = SPI2_HOST;
     slot_cfg.gpio_cs = SD_PIN_CS;
 
-    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {};
+    esp_vfs_fat_mount_config_t mount_cfg = {};
     mount_cfg.format_if_mount_failed = false;
     mount_cfg.max_files = 4;
     mount_cfg.allocation_unit_size = 16 * 1024;
 
-    esp_err_t ret = esp_vfs_fat_sdspi_mount(
-        MOUNT_POINT, &bus_cfg, &slot_cfg, &mount_cfg, &s_card);
+    ret = esp_vfs_fat_sdspi_mount(MOUNT_POINT, &host, &slot_cfg,
+                                 &mount_cfg, &s_card);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "mount failed: %s (no FAT32 card?)", esp_err_to_name(ret));
+        spi_bus_free(SPI2_HOST);
         vTaskDelete(nullptr);
         return;
     }
@@ -150,14 +168,12 @@ std::string sd_read_text(const std::string &path, int max_bytes,
     if (full.empty()) { err = "invalid path"; return "";
     }
     FILE *f = fopen(full.c_str(), "rb");
-    if (!f) { err = "open failed (errno " + std::to_string(errno) + ")"; return "";
-    }
+    if (!f) { err = "open failed (errno " + std::to_string(errno) + ")"; return ""; }
     std::string buf;
     buf.resize(max_bytes + 1);
     size_t n = fread(buf.data(), 1, max_bytes, f);
     fclose(f);
     buf.resize(n);
-    // Drop a trailing incomplete UTF-8 lead byte is unnecessary for ASCII.
     return buf;
 }
 
