@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "lvgl.h"
+#include "net/net_wifi.h"
 
 namespace win11 {
 
@@ -30,7 +31,7 @@ static constexpr uint32_t C_WIN_BG = 0xF3F3F3;
 static constexpr uint32_t C_TITLE_BG = 0xFFFFFF;
 
 static constexpr int W = 240, H = 135, TASKBAR_H = 18, TITLE_H = 15;
-static constexpr int APP_COUNT = 3, MAX_TERM_LINES = 6;
+static constexpr int APP_COUNT = 3, MAX_TERM_LINES = 8;
 
 enum AppId { APP_TERM = 0, APP_FILES = 1, APP_SETTINGS = 2 };
 enum MsgType { MSG_KEY = 0, MSG_GO = 1 };
@@ -118,7 +119,8 @@ static void term_exec() {
     term_push("> " + s_term_input);
     s_term_input.clear();
     if (cmd.empty()) { term_render(); return; }
-    if (cmd == "help") term_push("commands: help clear echo date mem ver");
+    if (cmd == "help")
+        term_push("help clear echo date mem ver wifi");
     else if (cmd == "clear" || cmd == "cls") s_term_lines.clear();
     else if (cmd.rfind("echo ", 0) == 0) term_push(cmd.substr(5));
     else if (cmd == "date" || cmd == "time") {
@@ -126,13 +128,24 @@ static void term_exec() {
         char b[40]; strftime(b, sizeof(b), "%Y-%m-%d %H:%M:%S UTC+8", &tm);
         term_push(b);
     } else if (cmd == "mem") {
-        char b[96];
+        char b[128];
         snprintf(b, sizeof(b), "free=%u min=%u bytes",
                  (unsigned)esp_get_free_heap_size(),
                  (unsigned)esp_get_minimum_free_heap_size());
         term_push(b);
-    } else if (cmd == "ver") term_push("Cardputer Win11 desktop M0 (ESP32-S3)");
-    else term_push("'" + cmd + "' is not recognized as a command.");
+    } else if (cmd == "wifi" || cmd == "ip" || cmd == "net") {
+        NetStatus st = net_get_status();
+        char b[192];
+        snprintf(b, sizeof(b), "state=%s ssid=%s ip=%s ntp=%s",
+                 net_state_name(st.state),
+                 st.ssid[0] ? st.ssid : "-",
+                 st.ip[0] ? st.ip : "-",
+                 st.time_synced ? "ok" : "no");
+        term_push(b);
+        if (st.state == NetState::Provisioning)
+            term_push("AP 'Cardputer-Win11' -> http://192.168.4.1");
+    } else if (cmd == "ver") term_push("Cardputer Win11 desktop M1 (ESP32-S3)");
+    else term_push("'" + cmd + "' is not recognized. Type 'help'.");
     term_render();
 }
 
@@ -232,7 +245,14 @@ static void handle(const KeyMsg &m) {
         if (s_alt && code == 0x2B) { cycle(); return; }
         if (s_ctrl && code == 0x51) { minimize(); return; }
         if (s_alt && code == 0x39) { close_win(); return; }
-        if (s_ctrl && code == 0x16) { close_win(); return; }
+        if (s_ctrl && code == 0x14) { close_win(); return; }  // Ctrl+Q (Q=0x14)
+        if (s_ctrl && code == 0x1A) {  // Ctrl+W: WiFi provisioning
+            net_start_provisioning();
+            open_app(APP_TERM);
+            term_push("WiFi setup: join AP 'Cardputer-Win11'");
+            term_push("then open http://192.168.4.1");
+            return;
+        }
         if (code == 0x29) {
             if (s_run_open || s_start_open) { hide_ov(); return; }
             if (s_active == APP_TERM) { s_term_input.clear(); term_render(); return; }
@@ -376,14 +396,14 @@ static void desktop() {
 
 static void build() {
     desktop(); taskbar();
-    window(APP_TERM, "Terminal", "Cardputer Win11 shell M0\nType 'help'.", C_TERM_BG, C_TERM_FG);
-    window(APP_FILES, "Files", "Files\n\nSD browser arrives next.\nCtrl+1/2/3 switch.\nOpt opens Start.", C_WIN_BG, 0x333333);
-    window(APP_SETTINGS, "Settings", "Settings\n\nWin11 desktop M0\nUTC+8 (SNTP next)\nOpt=Start Opt+R=Run\nCtrl+1/2/3 Alt+Tab\nGO=home", C_WIN_BG, 0x333333);
+    window(APP_TERM, "Terminal", "Cardputer Win11 shell M1\nType 'help'.\nCtrl+W = WiFi setup.", C_TERM_BG, C_TERM_FG);
+    window(APP_FILES, "Files", "Files\n\nSD browser arrives in M2.\nCtrl+1/2/3 switch.\nOpt opens Start.", C_WIN_BG, 0x333333);
+    window(APP_SETTINGS, "Settings", "Settings\n\nWin11 desktop M1\nWiFi: Ctrl+W or 'wifi'\nUTC+8 via NTP\nCtrl+1/2/3 Alt+Tab\nCtrl+Q close GO=home", C_WIN_BG, 0x333333);
     start_menu(); run_dlg(); boot();
     lv_timer_create(clock_timer, 1000, nullptr);
     lv_timer_create(key_timer, 10, nullptr);
     lv_timer_create(boot_timer, 100, nullptr);
-    term_push("Cardputer Win11 shell M0");
+    term_push("Cardputer Win11 shell M1");
     term_push("Type 'help' for commands.");
     indicators();
     ESP_LOGI(TAG, "shell built");
