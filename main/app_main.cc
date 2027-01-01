@@ -1,5 +1,6 @@
 #include "bsp_display.h"
 #include "bsp_keyboard.h"
+#include "net/net_wifi.h"
 #include "ui_shell.h"
 
 #include <cstdlib>
@@ -55,6 +56,9 @@ extern "C" void app_main(void) {
     bsp_display_init();
     win11::start();
     bsp_keyboard_init([](const KeyEvent &e) { win11::on_key(e); });
+
+    // WiFi is non-blocking: saved network connects + SNTP, else AP setup.
+    win11::net_init();
 
     xTaskCreatePinnedToCore(go_button_task, "go_btn", 2048, nullptr, 3, nullptr, 0);
 }
