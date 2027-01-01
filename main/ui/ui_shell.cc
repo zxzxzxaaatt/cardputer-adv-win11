@@ -13,6 +13,7 @@
 #include "lvgl.h"
 #include "net/net_wifi.h"
 #include "app/term_cmds.h"
+#include "app/gui_apps.h"
 #include "storage/sd_card.h"
 
 namespace win11 {
@@ -52,6 +53,7 @@ struct KeyMsg {
 struct AppWin {
     lv_obj_t *root = nullptr;
     lv_obj_t *body = nullptr;
+    lv_obj_t *content = nullptr;
     lv_obj_t *indicator = nullptr;
     bool open = false;
 };
@@ -226,16 +228,19 @@ static void hide_ov() {
 static void open_app(int id) {
     if (id < 0 || id >= APP_COUNT) return;
     hide_ov();
+    if (s_active >= 0) gui_app_hide(s_active);
     s_app[id].open = true; s_active = id;
     for (int i = 0; i < APP_COUNT; ++i)
         if (i == id) lv_obj_clear_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s_app[i].root, LV_OBJ_FLAG_HIDDEN);
     indicators();
     if (id == APP_TERM) term_render();
+    gui_app_show(id, s_app[id].content);
 }
 
 static void minimize() {
     if (s_active < 0) return;
+    gui_app_hide(s_active);
     lv_obj_add_flag(s_app[s_active].root, LV_OBJ_FLAG_HIDDEN);
     s_active = -1; indicators();
 }
@@ -243,6 +248,7 @@ static void minimize() {
 static void close_win() {
     if (s_active < 0) return;
     int id = s_active;
+    gui_app_hide(id);
     lv_obj_add_flag(s_app[id].root, LV_OBJ_FLAG_HIDDEN);
     s_app[id].open = false; s_active = -1; indicators();
 }
@@ -353,6 +359,11 @@ static void handle(const KeyMsg &m) {
         }
         if (code == 0x29) {
             if (s_run_open || s_start_open) { hide_ov(); return; }
+            if (s_active == APP_FILES) {
+                if (gui_app_key(APP_FILES, code, 0)) return;
+                close_win();
+                return;
+            }
             if (s_active == APP_TERM) { s_term_input.clear(); term_render(); return; }
         }
         if (s_run_open) {
@@ -364,6 +375,9 @@ static void handle(const KeyMsg &m) {
             }
             if (m.ch) { s_run_input.push_back(m.ch); if (s_run_text) lv_label_set_text(s_run_text, s_run_input.c_str()); }
             return;
+        }
+        if (s_active == APP_FILES && !s_start_open) {
+            if (gui_app_key(APP_FILES, code, m.ch)) return;
         }
         if (s_active == APP_TERM && !s_start_open) {
             if (code == 0x28) { term_exec(); return; }
@@ -455,7 +469,9 @@ static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg
     lv_obj_set_style_pad_all(bd, 4, 0);
     lv_obj_t *tx = lbl(bd, 2, 2, W - 8, H - TASKBAR_H - TITLE_H - 8, body, fg, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     lv_label_set_long_mode(tx, LV_LABEL_LONG_WRAP);
-    s_app[id].root = r; s_app[id].body = tx;
+    s_app[id].root = r;
+    s_app[id].content = bd;
+    s_app[id].body = tx;
     return r;
 }
 
@@ -627,8 +643,8 @@ static void desktop() {
 static void build() {
     desktop(); taskbar();
     window(APP_TERM, "Terminal", "Cardputer Win11 shell M2\nType 'help'.\nCtrl+W = WiFi setup.", C_TERM_BG, C_TERM_FG);
-    window(APP_FILES, "Files", "Files\n\nSD: ls/cat/save in Terminal.\nCtrl+S exports session.\nGUI browser next.\nCtrl+1/2/3 switch.", C_WIN_BG, 0x333333);
-    window(APP_SETTINGS, "Settings", "Settings\n\nWin11 desktop M2\nWiFi: Ctrl+W or 'wifi'\nSD: 'sd'  Batt: 'batt'\nUTC+8 via NTP\nCtrl+1/2/3 Alt+Tab\nCtrl+Q close GO=home", C_WIN_BG, 0x333333);
+    window(APP_FILES, "Files", "", C_WIN_BG, 0x333333);
+    window(APP_SETTINGS, "Settings", "", C_WIN_BG, 0x333333);
     start_menu(); run_dlg(); boot();
     lv_timer_create(clock_timer, 1000, nullptr);
     lv_timer_create(key_timer, 10, nullptr);
