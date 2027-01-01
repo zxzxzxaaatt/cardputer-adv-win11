@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "app_main.cc"
         "ui/ui_shell.cc"
+        "net/net_wifi.cc"
         "bsp/bsp_display.cc"
         "bsp/bsp_keyboard.cc"
         "bsp/i2c_device.cc"
@@ -10,6 +11,7 @@ idf_component_register(
         "."
         "bsp"
         "ui"
+        "net"
     REQUIRES
         esp_lcd
         esp_driver_spi
@@ -17,4 +19,8 @@ idf_component_register(
         esp_driver_gpio
         esp_timer
         nvs_flash
+        esp_wifi
+        esp_netif
+        esp_event
+        esp_http_server
 )
