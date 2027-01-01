@@ -47,8 +47,15 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
     int w = area->x2 - area->x1 + 1;
     int h = area->y2 - area->y1 + 1;
     swap_rgb565(px, static_cast<uint32_t>(w) * h);
-    esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1,
-                              area->x2 + 1, area->y2 + 1, px);
+    // LVGL stores the offset but does NOT add it to the flush area. The
+    // official esp_lvgl_port path applies it in the flush callback. Without
+    // this, the 240x135 frame is written from GRAM (0,0) while the visible
+    // window starts at (40,53), so the image is shifted and an edge is blank.
+    int ox = lv_display_get_offset_x(disp);
+    int oy = lv_display_get_offset_y(disp);
+    esp_lcd_panel_draw_bitmap(s_panel,
+                              area->x1 + ox, area->y1 + oy,
+                              area->x2 + 1 + ox, area->y2 + 1 + oy, px);
 }
 
 static void tick_cb(void *arg) { (void)arg; lv_tick_inc(5); }
@@ -59,11 +66,14 @@ static void lvgl_task(void *arg) {
 }
 
 // Paint one full screen using a single horizontal line buffer (low RAM).
+// Coordinates are already shifted by the physical GRAM offset.
 static void paint_full(uint16_t color) {
     static uint16_t line[LCD_H_RES];
     for (int x = 0; x < LCD_H_RES; ++x) line[x] = color;
     for (int y = 0; y < LCD_V_RES; ++y) {
-        esp_lcd_panel_draw_bitmap(s_panel, 0, y, LCD_H_RES, y + 1, line);
+        esp_lcd_panel_draw_bitmap(s_panel, LCD_OFFSET_X, y + LCD_OFFSET_Y,
+                                  LCD_OFFSET_X + LCD_H_RES,
+                                  y + LCD_OFFSET_Y + 1, line);
     }
 }
 
@@ -99,8 +109,8 @@ lv_display_t *bsp_display_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, false));
-    // NOTE: offset is applied at the LVGL layer (lv_display_set_offset), not
-    // via esp_lcd_panel_set_gap, to match the official esp_lvgl_port setup.
+    // Offset is applied at the flush layer (lv_display_get_offset), not via
+    // esp_lcd_panel_set_gap, to match the official esp_lvgl_port setup.
 
     // Backlight: high-active on GPIO38.
     gpio_config_t bl = {};
