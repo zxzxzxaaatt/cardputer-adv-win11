@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "app_main.cc"
         "ui/ui_shell.cc"
+        "assets/wallpaper_data.c"
         "net/net_wifi.cc"
         "bsp/bsp_display.cc"
         "bsp/bsp_keyboard.cc"
