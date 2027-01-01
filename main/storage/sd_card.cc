@@ -21,10 +21,10 @@ namespace win11 {
 static const char *TAG = "sd_card";
 
 // Cardputer ADV microSD wiring (official M5 docs / schematic).
-static constexpr int SD_PIN_SCK = 40;
-static constexpr int SD_PIN_MOSI = 14;
-static constexpr int SD_PIN_MISO = 39;
-static constexpr int SD_PIN_CS = 12;
+static constexpr gpio_num_t SD_PIN_SCK = GPIO_NUM_40;
+static constexpr gpio_num_t SD_PIN_MOSI = GPIO_NUM_14;
+static constexpr gpio_num_t SD_PIN_MISO = GPIO_NUM_39;
+static constexpr gpio_num_t SD_PIN_CS = GPIO_NUM_12;
 static constexpr const char *MOUNT_POINT = "/sd";
 
 static volatile bool s_mounted = false;
