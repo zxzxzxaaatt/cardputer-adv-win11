@@ -58,14 +58,17 @@ jobs:
             cp build/cardputer_win11.bin win11-app.bin
             echo "cp_exit=$?"
 
+            echo "=== copy ELF for crash symbolization ==="
+            cp build/cardputer_win11.elf win11-app.elf 2>/dev/null || echo "elf missing"
+
             echo "=== idf.py size (static Flash/RAM) ==="
             idf.py size 2>&1 | tee size.txt
 
             echo "=== generated files ==="
-            ls -l win11-flash.bin win11-app.bin build/cardputer_win11.bin 2>&1
+            ls -l win11-flash.bin win11-app.bin win11-app.elf build/cardputer_win11.bin 2>&1
 
             echo "=== sha256 ==="
-            sha256sum win11-flash.bin win11-app.bin 2>&1 | tee SHA256SUMS.txt
+            sha256sum win11-flash.bin win11-app.bin win11-app.elf 2>&1 | tee SHA256SUMS.txt
           } 2>&1 | tee -a build.log
 
           test -s win11-app.bin || { echo "FATAL: app binary missing"; exit 1; }
@@ -75,30 +78,30 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: win11-m0
-          name: Win11 desktop M0 (boot anim + shell + terminal)
+          name: Win11 desktop M1.1 (no-PSRAM boot fix + crash fix)
           overwrite_files: true
           make_latest: true
           fail_on_unmatched_files: false
           body: |
-            Cardputer ADV Windows-11-style desktop, milestone M0.
+            Cardputer ADV Windows-11-style desktop.
 
-            **Flash:**
-            - `win11-flash.bin` full image (bootloader+partition+ota_data+app), burn at **0x0** (M5Burner / esptool).
-            - `win11-app.bin` app only, burn at **0x20000** (ota_0).
+            **Flash (recommended): erase whole chip, then burn the merged image at 0x0:**
+            - `win11-flash.bin` full image (bootloader+partition+ota_data+app) at **0x0**.
+            - `win11-app.bin` app only at **0x20000** (ota_0).
+            - `win11-app.elf` symbols for crash decoding (not for flashing).
 
-            **Implemented in M0:**
-            - ASUS wordmark -> Windows logo -> Welcome boot animation.
-            - Blue wave wallpaper, acrylic taskbar, Start menu, Run dialog.
-            - Terminal (help/clear/echo/date/mem/ver), Files & Settings placeholders.
-            - Opt tap=Start; Opt+R=Run; Ctrl+1/2/3 switch apps; Alt+Tab;
-              Ctrl+Down minimize; Ctrl+Q close; GO/G0=home.
-            - UTC+8 timezone (SNTP/WiFi and Chinese subset font in M1).
+            **M1.1 fixes:**
+            - Disable PSRAM: Cardputer ADV is ESP32-S3FN8 with no PSRAM.
+            - Stop boot timer and delete boot screen after animation; remove spinner anim.
+            - Enlarge LVGL task stack to 8192.
 
-            Static Flash/RAM sizes are in `size.txt` and the Actions log.
-            Runtime free heap is printed by the `mem` terminal command.
+            **Features:** ASUS->Windows->Welcome boot; blue wave wallpaper; taskbar; Start/Run;
+            Terminal; Ctrl+1/2/3, Alt+Tab, Ctrl+Down minimize, Ctrl+Q close, GO=home;
+            WiFi provisioning (Ctrl+W / AP Cardputer-Win11) + NTP UTC+8.
           files: |
             win11-flash.bin
             win11-app.bin
+            win11-app.elf
             SHA256SUMS.txt
             size.txt
 
@@ -110,7 +113,7 @@ jobs:
           path: |
             win11-flash.bin
             win11-app.bin
-            build/cardputer_win11.bin
+            win11-app.elf
             SHA256SUMS.txt
             size.txt
             build.log
