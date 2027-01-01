@@ -45,6 +45,15 @@ static void lvgl_task(void *arg) {
     for (;;) { lv_timer_handler(); vTaskDelay(pdMS_TO_TICKS(5)); }
 }
 
+// Paint one full screen using a single horizontal line buffer (low RAM).
+static void paint_full(uint16_t color) {
+    static uint16_t line[LCD_H_RES];
+    for (int x = 0; x < LCD_H_RES; ++x) line[x] = color;
+    for (int y = 0; y < LCD_V_RES; ++y) {
+        esp_lcd_panel_draw_bitmap(s_panel, 0, y, LCD_H_RES, y + 1, line);
+    }
+}
+
 lv_display_t *bsp_display_init(void) {
     spi_bus_config_t buscfg = {};
     buscfg.mosi_io_num = DISPLAY_SPI_MOSI_PIN;
@@ -79,11 +88,24 @@ lv_display_t *bsp_display_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, false));
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, LCD_OFFSET_X, LCD_OFFSET_Y));
 
+    // Backlight: high-active on GPIO38 (official board uses 256Hz PWM, but
+    // a solid GPIO high is 100% duty and is enough to verify the panel).
     gpio_config_t bl = {};
     bl.pin_bit_mask = 1ULL << DISPLAY_BACKLIGHT_PIN;
     bl.mode = GPIO_MODE_OUTPUT;
     gpio_config(&bl);
     gpio_set_level(DISPLAY_BACKLIGHT_PIN, 1);
+
+    // ST7789 powers up with display output OFF. Match the official BSP:
+    // paint a white frame first, then explicitly turn the panel on.
+    paint_full(0xFFFF);
+    esp_err_t de = esp_lcd_panel_disp_on_off(s_panel, true);
+    if (de == ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "disp_on_off unsupported, assuming ON");
+    } else {
+        ESP_ERROR_CHECK(de);
+    }
+    ESP_LOGI(TAG, "panel initialized and display ON");
 
     lv_init();
     s_disp = lv_display_create(LCD_H_RES, LCD_V_RES);
