@@ -17,11 +17,15 @@ namespace win11 {
 
 static const char *TAG = "win11_ui";
 
-static constexpr uint32_t C_WALL_TOP = 0x0A2A6B;
-static constexpr uint32_t C_WALL_BOT = 0x4AA3FF;
-static constexpr uint32_t C_TASKBAR = 0x141414;
-static constexpr uint32_t C_ACRYLIC = 0x202020;
-static constexpr uint32_t C_BORDER = 0x3A3A3A;
+// Windows 11 blue palette (Bloom wallpaper / Mica-ish dark acrylic).
+static constexpr uint32_t C_WALL_TOP = 0x2E8BE6;
+static constexpr uint32_t C_WALL_BOT = 0x0A4E9C;
+static constexpr uint32_t C_WALL_GLOW1 = 0x9FD0FF;
+static constexpr uint32_t C_WALL_GLOW2 = 0x6FB6FF;
+static constexpr uint32_t C_WALL_GLOW3 = 0x1E6FD9;
+static constexpr uint32_t C_TASKBAR = 0x161616;
+static constexpr uint32_t C_ACRYLIC = 0x222222;
+static constexpr uint32_t C_BORDER = 0x3D3D3D;
 static constexpr uint32_t C_TEXT = 0xFFFFFF;
 static constexpr uint32_t C_TEXT_DIM = 0xB8B8B8;
 static constexpr uint32_t C_ACCENT = 0x2D7DD2;
@@ -92,6 +96,24 @@ static lv_obj_t *lbl(lv_obj_t *p, int x, int y, int w, int h, const char *t,
     lv_obj_set_style_text_font(l, f, 0);
     lv_obj_set_style_text_align(l, a, 0);
     return l;
+}
+
+// Tiny low-pixel vector icons (14px). No external image assets / RAM decode.
+static void app_icon(lv_obj_t *p, int id, int x, int y) {
+    if (id == APP_TERM) {
+        lbl(p, x - 1, y - 1, 16, 14, ">_", 0xFFFFFF,
+            &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    } else if (id == APP_FILES) {
+        box(p, x + 1, y + 4, 12, 8, 0xF2C14E, LV_OPA_COVER, 1);
+        box(p, x + 1, y + 2, 5, 2, 0xF2C14E, LV_OPA_COVER, 1);
+        box(p, x + 1, y + 6, 12, 1, 0xD9A92E, LV_OPA_COVER, 0);
+    } else {
+        lv_obj_t *ring = box(p, x + 2, y + 2, 10, 10, 0x000000,
+                             LV_OPA_TRANSP, LV_RADIUS_CIRCLE);
+        lv_obj_set_style_border_color(ring, lv_color_hex(0xE6E6E6), 0);
+        lv_obj_set_style_border_width(ring, 1, 0);
+        box(p, x + 6, y + 6, 2, 2, 0xE6E6E6, LV_OPA_COVER, LV_RADIUS_CIRCLE);
+    }
 }
 
 static void term_render() {
@@ -314,7 +336,7 @@ static void boot_timer(lv_timer_t *t) {
         return;
     }
     bcount++;
-    static const int dur[3] = {15, 13, 16};
+    static const int dur[3] = {15, 13, 18};
     if (bphase >= 3) {
         s_boot_done = true;
         lv_timer_delete(t);
@@ -345,10 +367,11 @@ static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg
     lv_obj_t *r = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, C_WIN_BG, LV_OPA_COVER, 0);
     lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
     box(r, 0, 0, W, TITLE_H, C_TITLE_BG, LV_OPA_COVER, 0);
+    box(r, 0, TITLE_H, W, 1, 0xE2E2E2, LV_OPA_COVER, 0);
     lbl(r, 6, 2, 140, TITLE_H - 2, title, 0x1B1B1B, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     lbl(r, W - 34, 2, 10, TITLE_H - 2, "_", 0x555555, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
     lbl(r, W - 16, 2, 12, TITLE_H - 2, "x", 0x555555, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
-    lv_obj_t *bd = box(r, 0, TITLE_H, W, H - TASKBAR_H - TITLE_H, bg, LV_OPA_COVER, 0);
+    lv_obj_t *bd = box(r, 0, TITLE_H + 1, W, H - TASKBAR_H - TITLE_H - 1, bg, LV_OPA_COVER, 0);
     lv_obj_set_style_pad_all(bd, 4, 0);
     lv_obj_t *tx = lbl(bd, 2, 2, W - 8, H - TASKBAR_H - TITLE_H - 8, body, fg, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     lv_label_set_long_mode(tx, LV_LABEL_LONG_WRAP);
@@ -357,67 +380,119 @@ static lv_obj_t *window(int id, const char *title, const char *body, uint32_t bg
 }
 
 static void taskbar() {
-    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 230, 0);
-    lv_obj_t *w = box(lv_scr_act(), 3, H - TASKBAR_H + 2, 14, 14, C_TASKBAR, LV_OPA_TRANSP, 2);
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, TASKBAR_H, C_TASKBAR, 228, 0);
+    box(lv_scr_act(), 0, H - TASKBAR_H, W, 1, 0x404040, 140, 0);
+
+    // Win11 centered cluster: Start + 3 apps.
+    const int icon_s = 16, app_w = 26, gap = 4;
+    const int total = icon_s + gap + APP_COUNT * app_w + (APP_COUNT - 1) * gap;
+    const int x0 = (W - total) / 2;
+    const int ty = H - TASKBAR_H + 1;
+
+    lv_obj_t *start = box(lv_scr_act(), x0, ty, icon_s, icon_s, 0xFFFFFF,
+                          LV_OPA_TRANSP, 3);
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
-        box(w, c * 6, r * 6, 5, 5, C_TEXT, LV_OPA_COVER, 0);
-    const char *nm[3] = {">_", "DIR", "SET"};
-    for (int i = 0; i < 3; ++i) {
-        int bx = 22 + i * 24;
-        lv_obj_t *b = box(lv_scr_act(), bx, H - TASKBAR_H + 2, 22, 14, 0x2A2A2A, LV_OPA_COVER, 3);
-        lbl(b, 0, 1, 22, 12, nm[i], C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
-        s_app[i].indicator = box(lv_scr_act(), bx + 8, H - 5, 6, 2, C_TEXT_DIM, LV_OPA_COVER, 1);
+        box(start, 2 + c * 6, 2 + r * 6, 5, 5, C_TEXT, LV_OPA_COVER, 0);
+
+    for (int i = 0; i < APP_COUNT; ++i) {
+        int bx = x0 + icon_s + gap + i * (app_w + gap);
+        lv_obj_t *b = box(lv_scr_act(), bx, ty, app_w, icon_s, 0xFFFFFF,
+                          16, 4);
+        app_icon(b, i, (app_w - 14) / 2, 1);
+        s_app[i].indicator = box(lv_scr_act(), bx + app_w / 2 - 3, H - 4,
+                                 6, 2, C_TEXT_DIM, LV_OPA_COVER, 1);
         lv_obj_add_flag(s_app[i].indicator, LV_OBJ_FLAG_HIDDEN);
     }
-    s_clock = lbl(lv_scr_act(), W - 46, H - TASKBAR_H + 2, 42, 14, "--:--", C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
+    s_clock = lbl(lv_scr_act(), W - 46, H - TASKBAR_H + 2, 42, 14, "--:--",
+                  C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_RIGHT);
 }
 
 static void start_menu() {
-    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 98, 152, 96, C_ACRYLIC, 245, 6);
+    s_start = box(lv_scr_act(), 4, H - TASKBAR_H - 100, 158, 100, C_ACRYLIC,
+                  248, 8);
     lv_obj_set_style_border_color(s_start, lv_color_hex(C_BORDER), 0);
     lv_obj_set_style_border_width(s_start, 1, 0);
-    lbl(s_start, 10, 8, 130, 14, "Search", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
-    box(s_start, 10, 24, 132, 1, C_BORDER, LV_OPA_COVER, 0);
+    // Search box
+    lv_obj_t *search = box(s_start, 10, 8, 138, 18, 0x2E2E2E, LV_OPA_COVER, 6);
+    lbl(search, 8, 2, 120, 14, "Search", C_TEXT_DIM,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     const char *it[3] = {"Terminal", "Files", "Settings"};
     for (int i = 0; i < 3; ++i) {
-        lv_obj_t *b = box(s_start, 8, 30 + i * 20, 136, 18, 0x2E2E2E, LV_OPA_COVER, 4);
-        lbl(b, 8, 2, 120, 14, it[i], C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+        lv_obj_t *b = box(s_start, 8, 32 + i * 20, 142, 18, 0xFFFFFF,
+                          14, 5);
+        app_icon(b, i, 4, 2);
+        lbl(b, 26, 2, 110, 14, it[i], C_TEXT,
+            &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
     }
 }
 
 static void run_dlg() {
-    s_run = box(lv_scr_act(), 22, H - TASKBAR_H - 30, 196, 24, 0x1F1F1F, 250, 5);
-    lv_obj_set_style_border_color(s_run, lv_color_hex(C_ACCENT), 0);
+    // Win11-style Run bar anchored to the lower-left: small leading glyph
+    // box plus a single input field.
+    s_run = box(lv_scr_act(), 8, H - TASKBAR_H - 30, W - 16, 26, 0x1F1F1F,
+                252, 8);
+    lv_obj_set_style_border_color(s_run, lv_color_hex(0x555555), 0);
     lv_obj_set_style_border_width(s_run, 1, 0);
-    lbl(s_run, 6, 3, 40, 18, "Run", C_TEXT_DIM, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
-    s_run_text = lbl(s_run, 40, 3, 150, 18, "", C_TEXT, &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *glyph = box(s_run, 6, 6, 14, 14, C_ACCENT, LV_OPA_COVER, 3);
+    lbl(glyph, 0, 1, 14, 12, ">_", C_TEXT,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    s_run_text = lbl(s_run, 26, 5, W - 52, 16, "", C_TEXT,
+                    &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
 }
 
 static void boot() {
     s_boot = box(lv_scr_act(), 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
+
+    // ASUS wordmark, enlarged.
     s_boot_asus = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
-    lbl(s_boot_asus, 0, H / 2 - 16, W, 24, "ASUS", C_TEXT, &lv_font_montserrat_16, LV_TEXT_ALIGN_CENTER);
-    box(s_boot_asus, W / 2 - 22, H / 2 + 8, 44, 2, C_TEXT, 180, 1);
+    lbl(s_boot_asus, 0, H / 2 - 22, W, 28, "ASUS", C_TEXT,
+        &lv_font_montserrat_24, LV_TEXT_ALIGN_CENTER);
+    box(s_boot_asus, W / 2 - 20, H / 2 + 8, 40, 2, C_TEXT, 180, 1);
+
+    // Windows four-square logo with a spinning loader underneath.
     s_boot_win = box(s_boot, 0, 0, W, H, 0x000000, LV_OPA_COVER, 0);
     lv_obj_add_flag(s_boot_win, LV_OBJ_FLAG_HIDDEN);
     for (int r = 0; r < 2; ++r) for (int c = 0; c < 2; ++c)
-        box(s_boot_win, W / 2 - 19 + c * 19, H / 2 - 19 + r * 19, 16, 16, C_TEXT, LV_OPA_COVER, 0);
-    s_boot_welcome = box(s_boot, 0, 0, W, H, 0x001A33, LV_OPA_COVER, 0);
+        box(s_boot_win, W / 2 - 18 + c * 18, H / 2 - 22 + r * 18,
+            15, 15, C_TEXT, LV_OPA_COVER, 0);
+    lv_obj_t *sp = lv_spinner_create(s_boot_win);
+    lv_obj_set_size(sp, 18, 18);
+    lv_obj_align(sp, LV_ALIGN_CENTER, 0, 26);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(C_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(C_TEXT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(sp, 2, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(sp, 2, LV_PART_INDICATOR);
+
+    // Welcome: Win11 blue gradient.
+    s_boot_welcome = box(s_boot, 0, 0, W, H, C_WALL_TOP, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_color(s_boot_welcome, lv_color_hex(C_WALL_BOT), 0);
+    lv_obj_set_style_bg_grad_dir(s_boot_welcome, LV_GRAD_DIR_VER, 0);
     lv_obj_add_flag(s_boot_welcome, LV_OBJ_FLAG_HIDDEN);
-    lbl(s_boot_welcome, 0, H / 2 - 22, W, 18, "Welcome", C_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_CENTER);
-    // Static progress bar instead of an LVGL spinner animation: keeps the
-    // boot screen free of recurring anim timers on very low RAM.
-    box(s_boot_welcome, W / 2 - 30, H / 2 + 6, 60, 3, 0x2A4A7A, LV_OPA_COVER, 1);
-    box(s_boot_welcome, W / 2 - 30, H / 2 + 6, 34, 3, C_ACCENT, LV_OPA_COVER, 1);
+    lbl(s_boot_welcome, 0, H / 2 - 24, W, 20, "Welcome", C_TEXT,
+        &lv_font_montserrat_14, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *sp2 = lv_spinner_create(s_boot_welcome);
+    lv_obj_set_size(sp2, 16, 16);
+    lv_obj_align(sp2, LV_ALIGN_CENTER, 0, 12);
+    lv_obj_set_style_arc_color(sp2, lv_color_hex(C_TEXT), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp2, lv_color_hex(C_TEXT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(sp2, 2, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(sp2, 2, LV_PART_INDICATOR);
 }
 
 static void desktop() {
-    lv_obj_t *d = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, 0x0A2A6B, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_grad_color(d, lv_color_hex(0x4AA3FF), 0);
+    // Blue vertical gradient (Win11 default Bloom family), with very large,
+    // low-alpha ellipses to fake the soft blurred folds instead of hard
+    // "sun" discs.
+    lv_obj_t *d = box(lv_scr_act(), 0, 0, W, H - TASKBAR_H, C_WALL_TOP,
+                      LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_grad_color(d, lv_color_hex(C_WALL_BOT), 0);
     lv_obj_set_style_bg_grad_dir(d, LV_GRAD_DIR_VER, 0);
-    box(d, -40, 18, 130, 130, 0x1E6FD9, 60, LV_RADIUS_CIRCLE);
-    box(d, 70, -30, 150, 150, 0x6FB7FF, 35, LV_RADIUS_CIRCLE);
-    box(d, 120, 40, 120, 120, 0x9ED0FF, 25, LV_RADIUS_CIRCLE);
+
+    box(d, -78, -58, 170, 150, C_WALL_GLOW1, 16, LV_RADIUS_CIRCLE);
+    box(d, 96, -34, 150, 130, C_WALL_GLOW2, 14, LV_RADIUS_CIRCLE);
+    box(d, 24, 46, 150, 120, C_WALL_GLOW3, 20, LV_RADIUS_CIRCLE);
+    box(d, 150, 40, 120, 100, C_WALL_GLOW1, 12, LV_RADIUS_CIRCLE);
+    box(d, -30, 30, 90, 90, 0xFFFFFF, 8, LV_RADIUS_CIRCLE);
 }
 
 static void build() {
