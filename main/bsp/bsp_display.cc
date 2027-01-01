@@ -33,7 +33,20 @@ static bool on_color_trans_done(esp_lcd_panel_io_handle_t io,
     return false;
 }
 
+// LVGL stores RGB565 little-endian; the ST7789 SPI interface expects the
+// high byte first. Swap in place before handing the buffer to the panel.
+static void swap_rgb565(uint8_t *px, uint32_t pixels) {
+    uint16_t *p = reinterpret_cast<uint16_t *>(px);
+    for (uint32_t i = 0; i < pixels; ++i) {
+        uint16_t v = p[i];
+        p[i] = static_cast<uint16_t>((v >> 8) | (v << 8));
+    }
+}
+
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
+    int w = area->x2 - area->x1 + 1;
+    int h = area->y2 - area->y1 + 1;
+    swap_rgb565(px, static_cast<uint32_t>(w) * h);
     esp_lcd_panel_draw_bitmap(s_panel, area->x1, area->y1,
                               area->x2 + 1, area->y2 + 1, px);
 }
@@ -73,7 +86,7 @@ lv_display_t *bsp_display_init(void) {
     io_config.trans_queue_depth = 10;
     io_config.lcd_cmd_bits = 8;
     io_config.lcd_param_bits = 8;
-    io_config.flags.sio_mode = 1;
+    io_config.flags.sio_mode = 1;  // 3-wire SPI (matches official BSP)
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(SPI3_HOST, &io_config, &io));
 
     esp_lcd_panel_dev_config_t pc = {};
@@ -86,18 +99,16 @@ lv_display_t *bsp_display_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, false));
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, LCD_OFFSET_X, LCD_OFFSET_Y));
+    // NOTE: offset is applied at the LVGL layer (lv_display_set_offset), not
+    // via esp_lcd_panel_set_gap, to match the official esp_lvgl_port setup.
 
-    // Backlight: high-active on GPIO38 (official board uses 256Hz PWM, but
-    // a solid GPIO high is 100% duty and is enough to verify the panel).
+    // Backlight: high-active on GPIO38.
     gpio_config_t bl = {};
     bl.pin_bit_mask = 1ULL << DISPLAY_BACKLIGHT_PIN;
     bl.mode = GPIO_MODE_OUTPUT;
     gpio_config(&bl);
     gpio_set_level(DISPLAY_BACKLIGHT_PIN, 1);
 
-    // ST7789 powers up with display output OFF. Match the official BSP:
-    // paint a white frame first, then explicitly turn the panel on.
     paint_full(0xFFFF);
     esp_err_t de = esp_lcd_panel_disp_on_off(s_panel, true);
     if (de == ESP_ERR_NOT_SUPPORTED) {
@@ -116,6 +127,7 @@ lv_display_t *bsp_display_init(void) {
     assert(buf);
     lv_display_set_buffers(s_disp, buf, nullptr, bytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
+    lv_display_set_offset(s_disp, LCD_OFFSET_X, LCD_OFFSET_Y);
 
     esp_lcd_panel_io_callbacks_t cbs = {};
     cbs.on_color_trans_done = on_color_trans_done;
@@ -128,7 +140,6 @@ lv_display_t *bsp_display_init(void) {
     ESP_ERROR_CHECK(esp_timer_create(&ta, &tt));
     ESP_ERROR_CHECK(esp_timer_start_periodic(tt, 5000));
 
-    // LVGL 9 rendering + std::string terminal formatting needs more stack.
     xTaskCreatePinnedToCore(lvgl_task, "lvgl", 8192, nullptr, 2, nullptr, 0);
     ESP_LOGI(TAG, "display ready");
     return s_disp;
