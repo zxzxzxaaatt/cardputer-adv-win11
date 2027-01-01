@@ -473,17 +473,53 @@ static void start_menu() {
 }
 
 static void run_dlg() {
-    // Win11-style Run bar anchored to the lower-left: small leading glyph
-    // box plus a single input field.
-    s_run = box(lv_scr_act(), 8, H - TASKBAR_H - 30, W - 16, 26, 0xFFFFFF,
-                252, 8);
-    lv_obj_set_style_border_color(s_run, lv_color_hex(0x9A9A9A), 0);
+    // Compact Windows 11 Run dialog (Win+R) for the 240x135 screen:
+    // centered white card with title bar, hint, focused input and
+    // OK/Cancel buttons. Hidden until Opt+R / Ctrl+R opens it.
+    const int DW = 204, DH = 92, DX = (W - DW) / 2, DY = 12;
+    s_run = box(lv_scr_act(), DX, DY, DW, DH, 0xFFFFFF, 250, 7);
+    lv_obj_set_style_border_color(s_run, lv_color_hex(0xD1D1D1), 0);
     lv_obj_set_style_border_width(s_run, 1, 0);
-    lv_obj_t *glyph = box(s_run, 6, 6, 14, 14, C_ACCENT, LV_OPA_COVER, 3);
-    lbl(glyph, 0, 1, 14, 12, ">_", C_TEXT,
+
+    // Title bar + close glyph.
+    lbl(s_run, 10, 4, 120, 14, "Run", C_INK,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+    lbl(s_run, DW - 20, 4, 12, 14, "x", 0x6B6B6B,
         &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
-    s_run_text = lbl(s_run, 26, 5, W - 52, 16, "", C_INK,
+    box(s_run, 0, 19, DW, 1, 0xECECEC, LV_OPA_COVER, 0);
+
+    // Linear leading glyph (not a filled accent tile).
+    lv_obj_t *g = box(s_run, 10, 27, 14, 12, 0xFFFFFF, LV_OPA_COVER, 2);
+    lv_obj_set_style_border_color(g, lv_color_hex(0x6B6B6B), 0);
+    lv_obj_set_style_border_width(g, 1, 0);
+    lbl(g, 0, -1, 14, 12, ">", C_INK,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+
+    // Hint line.
+    lbl(s_run, 30, 27, DW - 40, 12, "Type a program name.", C_INK_DIM,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+
+    // Input field with the Win11 accent focus border.
+    lv_obj_t *field = box(s_run, 10, 44, DW - 20, 20, 0xFFFFFF,
+                          LV_OPA_COVER, 4);
+    lv_obj_set_style_border_color(field, lv_color_hex(C_ACCENT), 0);
+    lv_obj_set_style_border_width(field, 1, 0);
+    s_run_text = lbl(field, 6, 3, DW - 32, 14, "", C_INK,
                     &lv_font_montserrat_12, LV_TEXT_ALIGN_LEFT);
+
+    // Buttons: primary blue OK + secondary outlined Cancel.
+    lv_obj_t *ok = box(s_run, DW - 86, DH - 26, 40, 18, C_ACCENT,
+                       LV_OPA_COVER, 4);
+    lbl(ok, 0, 2, 40, 14, "OK", 0xFFFFFF,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *cancel = box(s_run, DW - 42, DH - 26, 40, 18, 0xFFFFFF,
+                           LV_OPA_COVER, 4);
+    lv_obj_set_style_border_color(cancel, lv_color_hex(0xD1D1D1), 0);
+    lv_obj_set_style_border_width(cancel, 1, 0);
+    lbl(cancel, 0, 2, 40, 14, "Cancel", C_INK,
+        &lv_font_montserrat_12, LV_TEXT_ALIGN_CENTER);
+
+    lv_obj_add_flag(s_run, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void boot() {
