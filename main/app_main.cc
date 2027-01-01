@@ -1,6 +1,7 @@
 #include "bsp_display.h"
 #include "bsp_keyboard.h"
 #include "net/net_wifi.h"
+#include "storage/sd_card.h"
 #include "ui_shell.h"
 
 #include <cstdlib>
@@ -59,6 +60,9 @@ extern "C" void app_main(void) {
 
     // WiFi is non-blocking: saved network connects + SNTP, else AP setup.
     win11::net_init();
+
+    // MicroSD mounts in a background task (no card is non-fatal).
+    win11::sd_init();
 
     xTaskCreatePinnedToCore(go_button_task, "go_btn", 2048, nullptr, 3, nullptr, 0);
 }
