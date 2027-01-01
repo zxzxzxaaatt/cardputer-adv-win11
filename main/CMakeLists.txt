@@ -7,6 +7,7 @@ idf_component_register(
         "storage/sd_card.cc"
         "app/extras.cc"
         "app/term_cmds.cc"
+        "app/gui_apps.cc"
         "bsp/bsp_display.cc"
         "bsp/bsp_keyboard.cc"
         "bsp/i2c_device.cc"
